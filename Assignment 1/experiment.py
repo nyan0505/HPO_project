@@ -31,7 +31,8 @@ def run(
     """
     bench = BenchmarkSet(scenario)
     bench.set_instance(instance)
-    configspace = bench.get_opt_space(drop_fidelity_params=False)
+    # configspace = bench.get_opt_space(drop_fidelity_params=False)
+    configspace = bench._get_config_space()
 
     optimiser = optimiser_class(configspace, fidelity_param, metric)
 
