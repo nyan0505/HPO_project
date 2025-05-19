@@ -1,10 +1,6 @@
 """random_search.py"""
 
-from __future__ import annotations
-
-import math
-import random
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, TypeAlias, cast
+from typing import TYPE_CHECKING, TypeAlias, cast
 
 import numpy as np
 from hpo_algorithm import HPOAlgorithm
@@ -13,7 +9,10 @@ from numpy.random._generator import Generator as RNG  # type: ignore
 if TYPE_CHECKING:  # using type hinting stubs
     from .ConfigSpace import Configuration, ConfigurationSpace
     from .ConfigSpace.conditions import AbstractCondition, EqualsCondition, InCondition
-    from .ConfigSpace.configuration_space import Configuration, ConfigurationSpace
+    from .ConfigSpace.configuration_space import (
+        Configuration,
+        ConfigurationSpace,
+    )
     from .ConfigSpace.hyperparameters import (
         CategoricalHyperparameter,
         Hyperparameter,
@@ -60,41 +59,41 @@ def sample_parameter_random(
     random_.
     """
     if isinstance(random_, RNG):
-        _rng = random_
+        rng = random_
     else:
-        _rng = np.random.default_rng(random_)
-    assert isinstance(_rng, RNG)
+        rng = np.random.default_rng(random_)
+    assert isinstance(rng, RNG)
 
     if isinstance(param, UniformFloatHyperparameter):
         if param.log:
-            log_lower = np.log(param.lower)
-            log_upper = np.log(param.upper + 1)
-            log_samples = _rng.uniform(log_lower, log_upper, size=num_samples)
-            samples = np.floor(np.exp(log_samples)).astype(int)
-            # Makes the samples all lie in the range [param.lower, param.upper]
-            samples = np.clip(samples, param.lower, param.upper)
+            log_samples = rng.uniform(
+                np.log(param.lower), np.log(param.upper), size=num_samples
+            )
+            samples = np.exp(log_samples)
         else:
-            samples = _rng.uniform(param.lower, param.upper, size=num_samples)
-
+            samples = rng.uniform(param.lower, param.upper, size=num_samples)
         assert samples.shape == (num_samples,)
         if num_samples == 1:
             return float(samples[0])
         return list(map(float, samples))
     if isinstance(param, UniformIntegerHyperparameter):
-        if param.log:  # TODO: check if we should replace uniform by integers here
-            log_samples = _rng.uniform(
+        if param.log:
+            log_samples = rng.uniform(
                 np.log(param.lower), np.log(param.upper), size=num_samples
             )
-            samples = np.exp(log_samples).round().astype(int)
+            samples = np.clip(
+                np.rint(np.exp(log_samples)), param.lower, param.upper
+            ).astype(int)
         else:
-            samples = _rng.integers(param.lower, param.upper + 1, size=num_samples)
-
+            samples = rng.integers(
+                param.lower, param.upper, size=num_samples, endpoint=True
+            )
         assert samples.shape == (num_samples,)
         if num_samples == 1:
             return int(samples[0])
         return list(map(int, samples))
     if isinstance(param, CategoricalHyperparameter):
-        samples = _rng.choice(param.choices, size=num_samples)
+        samples = rng.choice(param.choices, size=num_samples, replace=True)
         assert samples.shape == (num_samples,)
         if num_samples == 1:
             return str(samples[0])
@@ -104,7 +103,7 @@ def sample_parameter_random(
 
 def sample_configspace_random(
     cs: ConfigurationSpace, random_: RNG | int | None = None
-) -> Configuration:
+) -> dict[str, HPValue]:
     """
     Helper method sampling a single configuration by first iterating through
     the unconditional parameters and then through the conditionals, checking
@@ -121,9 +120,10 @@ def sample_configspace_random(
     # Sample the conditional hyperparameters
     for param_name in cs.get_all_conditional_hyperparameters():
         param = get_param_by_name(cs, param_name=param_name)
-        if all(
-            cond.evaluate(config_dict) for cond in cs.get_parent_conditions_of(param)
-        ):
+        conditions = cs.get_parent_conditions_of(param)
+        # Check all conditions that this parameter has to satisfy, if all of them are
+        # satisfied then we sample that parameter
+        if all(cond.evaluate(config_dict) for cond in conditions):
             config_dict[param_name] = sample_parameter_random(param, random_=random_)
     return config_dict
 
@@ -138,14 +138,16 @@ class RandomSearch(HPOAlgorithm):
     ):
         self.configspace = configspace
         self.fidelity_param = fidelity_param
+        self.fidelity_max = self.configspace[self.fidelity_param].upper
         self.metric = metric
 
     def ask(self) -> tuple[dict, float]:
         config_dict = sample_configspace_random(self.configspace)
-        config_dict[self.fidelity_param] = self.pa
+        # We sample with max fidelity
+        config_dict[self.fidelity_param] = self.fidelity_max
+        return config_dict, config_dict[self.fidelity_param] / self.fidelity_max
 
     def tell(self, config, result, budget) -> None:
         """
         Random search has no internal state so this doesn't do anything
         """
-        pass
