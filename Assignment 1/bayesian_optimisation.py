@@ -14,11 +14,13 @@ class BayesianOptimisation(HPOAlgorithm):
     def __init__(self, configspace: ConfigurationSpace, fidelity_param: str, metric: str):
         self.configspace = configspace
         self.fidelity_param = fidelity_param
+
         self.metric = metric
         self.x = [] #store configuration
         self.y = [] #store metric
         self.gp = GaussianProcessRegressor()
         self.hp_dict = dict(self.configspace)
+        self.fidelity_hp = self.hp_dict[self.fidelity_param]
         self.n_init = 5 #init number of sample
     
         
@@ -61,8 +63,13 @@ class BayesianOptimisation(HPOAlgorithm):
             if ei > best_ei:
                 best_ei = ei
                 best_config = config
+        if self.fidelity_param == "epoch":
+            budget = best_config[self.fidelity_param]/self.fidelity_hp.upper
+        else:
+            budget = best_config[self.fidelity_param]
 
-        budget = best_config[self.fidelity_param]
+
+      
         return self._strip_inactive_hyperparameters(best_config), budget
 
 
@@ -117,8 +124,7 @@ class BayesianOptimisation(HPOAlgorithm):
             raise RuntimeError("Exceeded maximum iterations while resolving conditional hyperparameters. "
                             "Please check for circular or unsatisfiable conditions in the ConfigSpace.")
 
-        return config
-
+        return self._strip_inactive_hyperparameters(config)
 
 
     def _sample_single_hp(self, hp):
