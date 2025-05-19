@@ -1,4 +1,7 @@
+"""experiment.py"""
+
 import pickle
+from pathlib import Path
 
 from bayesian_optimisation import BayesianOptimisation
 from grid_search import GridSearch
@@ -7,8 +10,18 @@ from successive_halving import SuccessiveHalving
 from yahpo_gym import BenchmarkSet
 from yahpo_gym.local_config import LocalConfiguration
 
+results_fp = Path("results")
 
-def run(optimiser_class, scenario, instance, fidelity_param, total_budget, metric):
+
+def run(
+    optimiser_class,
+    scenario: str,
+    instance: str,
+    fidelity_param: str,
+    total_budget: float,
+    metric: str,
+    filename: str | None = None,
+) -> None:
     """
     Run the specified optimiser on the given benchmark.
 
@@ -18,7 +31,7 @@ def run(optimiser_class, scenario, instance, fidelity_param, total_budget, metri
     """
     bench = BenchmarkSet(scenario)
     bench.set_instance(instance)
-    configspace = bench._get_config_space()
+    configspace = bench.get_opt_space(drop_fidelity_params=False)
 
     optimiser = optimiser_class(configspace, fidelity_param, metric)
 
@@ -30,7 +43,8 @@ def run(optimiser_class, scenario, instance, fidelity_param, total_budget, metri
         # Get the next configuration to evaluate
 
         config, budget = optimiser.ask()
-        print(num, budget)
+        if num % 25 == 0:
+            print(f"\t{num:4}: {cur_budget:4} / {total_budget}")
         # Evaluate the configuration on the benchmark
         # budget is fidelity_param
         # result is a value of metric
@@ -45,27 +59,55 @@ def run(optimiser_class, scenario, instance, fidelity_param, total_budget, metri
         cur_budget += budget
         runs.append((config, result))
         num += 1
-    with open(
-        f"results/{optimiser_class.__name__}_{scenario}_{instance}.pkl", "wb"
-    ) as f:
+
+    if filename is None:
+        filename = f"{optimiser_class.__name__}_{scenario}_{instance}.pkl"
+
+    with open(results_fp.joinpath(filename), "wb") as f:
         pickle.dump(runs, f)
 
 
-if __name__ == "__main__":
-    total_budget = 500
+def format_run_filename(
+    optimiser_name: str, scenario: str, instance: str, run_id: int
+) -> str:
+    """Formats the run filename, incorporating the run id."""
+    return f"{optimiser_name}_{scenario}_{instance}_{run_id}.rkl"
 
-    for scenario, instance, fidelity_param, metric in [
-        ("nb301", "cifar10", "epoch", "val_accuracy"),
-        ("rbv2_xgboost", "16", "trainsize", "acc"),
-    ]:
-        for optimiser_class in [
-            # RandomSearch,
-            # BayesianOptimisation,
-            # GridSearch,
-            SuccessiveHalving
+
+def main() -> None:
+    """Runs the experiment for the two benchmarks and all four optimiser classes."""
+    total_budget = 500.0
+
+    optimiser_classes = [
+        RandomSearch,
+        # BayesianOptimisation,
+        # GridSearch,
+        # SuccessiveHalving
+    ]
+
+    for run_id in range(5):
+        for scenario, instance, fidelity_param, metric in [
+            ("nb301", "cifar10", "epoch", "val_accuracy"),
+            ("rbv2_xgboost", "16", "trainsize", "acc"),
         ]:
-            print(
-                f"Running {optimiser_class.__name__} on {scenario} {instance} with {fidelity_param}"
-            )
-            run(optimiser_class, scenario, instance, fidelity_param, total_budget, metric)
-            print("done")
+            for optimiser_class in optimiser_classes:
+                print(
+                    f"Executing {run_id+1}. run for {optimiser_class.__name__} on {scenario} {instance} with {fidelity_param}"
+                )
+                filename = format_run_filename(
+                    optimiser_class.__name__, scenario, instance, run_id
+                )
+                run(
+                    optimiser_class,
+                    scenario,
+                    instance,
+                    fidelity_param,
+                    total_budget,
+                    metric,
+                    filename=filename,
+                )
+                print("done")
+
+
+if __name__ == "__main__":
+    main()
