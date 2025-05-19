@@ -15,6 +15,7 @@ if TYPE_CHECKING:  # using type hinting stubs
     )
     from .ConfigSpace.hyperparameters import (
         CategoricalHyperparameter,
+        Constant,
         Hyperparameter,
         UniformFloatHyperparameter,
         UniformIntegerHyperparameter,
@@ -25,6 +26,7 @@ else:
     from ConfigSpace.configuration_space import Configuration, ConfigurationSpace
     from ConfigSpace.hyperparameters import (
         CategoricalHyperparameter,
+        Constant,
         Hyperparameter,
         UniformFloatHyperparameter,
         UniformIntegerHyperparameter,
@@ -98,6 +100,10 @@ def sample_parameter_random(
         if num_samples == 1:
             return str(samples[0])
         return list(map(str, samples))
+    if isinstance(param, Constant):
+        if num_samples == 1:
+            return param.value
+        return [param.value] * num_samples
     raise NotImplementedError(type(param))
 
 
