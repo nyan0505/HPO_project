@@ -1,12 +1,11 @@
-from random_search import RandomSearch
-from bayesian_optimisation import BayesianOptimisation
-from grid_search import GridSearch
-from successive_halving import SuccessiveHalving
-from yahpo_gym.local_config import LocalConfiguration
-
-from yahpo_gym import BenchmarkSet
 import pickle
 
+from bayesian_optimisation import BayesianOptimisation
+from grid_search import GridSearch
+from random_search import RandomSearch
+from successive_halving import SuccessiveHalving
+from yahpo_gym import BenchmarkSet
+from yahpo_gym.local_config import LocalConfiguration
 
 
 def run(optimiser_class, scenario, instance, fidelity_param, total_budget, metric):
@@ -31,11 +30,11 @@ def run(optimiser_class, scenario, instance, fidelity_param, total_budget, metri
         # Get the next configuration to evaluate
 
         config, budget = optimiser.ask()
-        print(budget)
+        print(num, budget)
         # Evaluate the configuration on the benchmark
-        #budget is fidelity_param
-        #result is a value of metric 
-        if(config is None):
+        # budget is fidelity_param
+        # result is a value of metric
+        if config is None:
             break
         result_dict = bench.objective_function(config)
         result = result_dict[0][metric]
@@ -45,8 +44,7 @@ def run(optimiser_class, scenario, instance, fidelity_param, total_budget, metri
         # Increment the budget
         cur_budget += budget
         runs.append((config, result))
-        
-
+        num += 1
     with open(
         f"results/{optimiser_class.__name__}_{scenario}_{instance}.pkl", "wb"
     ) as f:
