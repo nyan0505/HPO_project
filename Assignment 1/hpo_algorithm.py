@@ -9,13 +9,18 @@ class HPOAlgorithm(ABC):
     @abstractmethod
     def ask(self) -> tuple[dict, float]:
         """
-        Return the next configuration to sample as well as the budget cost.
+        For RandomSearch and Baysian Optimisation this returns the next configuration to
+        check.
+
+        For GridSearch and SuccessiveHalving this returns the final best config as well as
+        its cost.
         """
-        pass
 
     @abstractmethod
     def tell(self, config, result, budget) -> None:
         """
         Updates the algorithm with the evaluation result of the config.
+
+        For RandomSearch and GridSearch this does not do anything as those do not have
+        any internal state that gets updated after sampling.
         """
-        pass
