@@ -1,339 +1,259 @@
-from ConfigSpace import ConfigurationSpace, Configuration
-from hpo_algorithm import HPOAlgorithm
-from sklearn.gaussian_process import GaussianProcessRegressor
 import numpy as np
+from sklearn.gaussian_process import GaussianProcessRegressor
+from ConfigSpace import ConfigurationSpace, Configuration
 from ConfigSpace.hyperparameters import (
     CategoricalHyperparameter,
     UniformFloatHyperparameter,
     UniformIntegerHyperparameter,
+    Constant,
+    Hyperparameter
 )
+from hpo_algorithm import HPOAlgorithm
 
 class BayesianOptimisation(HPOAlgorithm):
-    #fidelity_param = epoch, trainsize
-    #metric = val_acc, acc
     def __init__(self, configspace: ConfigurationSpace, fidelity_param: str, metric: str):
+        """
+        Initialize the Bayesian Optimization algorithm.
+
+        Args:
+            configspace (ConfigurationSpace): The search space for hyperparameters.
+            fidelity_param (str): The name of the fidelity parameter (e.g., epoch, dataset fraction).
+            metric (str): The optimization objective (e.g., 'accuracy' or 'loss').
+        """
         self.configspace = configspace
         self.fidelity_param = fidelity_param
-
         self.metric = metric
-        self.x = [] #store configuration
-        self.y = [] #store metric
-        self.gp = GaussianProcessRegressor()
-        self.hp_dict = dict(self.configspace)
-        self.fidelity_hp = self.hp_dict[self.fidelity_param]
-        self.n_init = 5 #init number of sample
+
+        self.hp_dict = {hp.name: hp for hp in configspace.get_hyperparameters()}
+        self.hp_names_in_order = [hp.name for hp in configspace.get_hyperparameters()]
+        self.fidelity_hp = self.hp_dict[fidelity_param]
+
+        self.x = []  # List of configuration vectors
+        self.y = []  # List of corresponding objective values
+        self.gp = GaussianProcessRegressor(alpha=1e-4, normalize_y=True)  # GP model for surrogate
+
+        self.n_init = 10  # Number of initial random samples
+
+    def _expected_improvement(self, mu, sigma, y_best, xi=0.1, eps=1e-6):
+        """
+        Compute the Expected Improvement (EI) acquisition function.
+
+        Args:
+            mu (float): GP-predicted mean.
+            sigma (float): GP-predicted standard deviation.
+            y_best (float): Best observed (normalized) value so far.
+            xi (float): Exploration-exploitation trade-off parameter.
+            eps (float): Small value to avoid division by zero.
+
+        Returns:
+            float: Expected Improvement value.
+        """
+        if sigma < eps:
+            return 0.0
+        z = (mu - y_best - xi) / sigma
+        from scipy.stats import norm
+        return (mu - y_best - xi) * norm.cdf(z) + sigma * norm.pdf(z)
     
-        
     def ask(self) -> tuple[dict, float]:
-        n_random = 3  # exploration 수
-        n_top = 2     # exploitation 수
-        candidates = []
+        """
+        Suggest the next configuration to evaluate.
 
-        # Exploration: random sampling
-        for _ in range(n_random):
-            config = self._manual_sample_config()
-            candidates.append(config)
+        Returns:
+            tuple:
+                - config (dict): Suggested configuration.
+                - budget (float): Budget (fixed at 5 in this implementation).
+        """
+        # --- Initial random sampling phase
+        if len(self.x) < self.n_init:
+            print(f"[Init phase] Sampling random config ({len(self.x)+1}/{self.n_init})")
+            return self._sample_random_config(), 1
 
-        # Exploitation: top configs from past
-        if len(self.x) >= self.n_init:
-            y_array = np.array(self.y)
-            top_indices = np.argsort(y_array)[:n_top]  # top-performing configs
+        # --- Prepare training data
+        X = np.array([self._config_to_vector(cfg) for cfg in self.x])
+        y = np.array(self.y)
 
-            for idx in top_indices:
-                base_config_vec = self.x[idx]
-                base_config = self._vector_to_config(base_config_vec)
-                refined_config = self._local_search(base_config, min(self.y))
-                candidates.append(refined_config)
+        # --- Normalize target values
+                # --- Normalize target values
+        self.y_mean = np.mean(y)
+        self.y_std = np.std(y) + 1e-8
+        y_normalized = (y - self.y_mean) / self.y_std
 
-        # Evaluate EI and pick best
-        best_config = None
-        best_ei = -float("inf")
-        y_best = min(self.y) if self.y else float("inf")
+        print(f"\n[Normalization] y_mean: {self.y_mean:.6f}, y_std: {self.y_std:.6f}")
+        print(f"[Normalization] Last 5 y (raw): {y[-5:]}")
+        print(f"[Normalization] Last 5 y (norm): {y_normalized[-5:]}")
+        print(f"[Normalization] Norm min: {np.min(y_normalized):.4f}, max: {np.max(y_normalized):.4f}, mean: {np.mean(y_normalized):.4f}")
 
-        for config in candidates:
-            x_vec = self._config_to_vector(config)
+        if np.std(y_normalized) < 1e-3:
+            print("[Warning] Normalized y has very low variance. GP predictions may be unstable.")
+
+        # --- Train the Gaussian Process surrogate model
+        self.gp = GaussianProcessRegressor(alpha=1e-4)
+        self.gp.fit(X, y_normalized)
+
+        # --- Evaluate GP fit on training data
+        y_pred, y_std = self.gp.predict(X, return_std=True)
+        rmse = np.sqrt(np.mean((y_pred - y_normalized) ** 2))
+        print(f"[GP Fit] Train RMSE: {rmse:.6f}")
+        print(f"[GP Fit] Predicted mean range: [{np.min(y_pred):.4f}, {np.max(y_pred):.4f}]")
+        print(f"[GP Fit] Average predictive std: {np.mean(y_std):.6f}, min: {np.min(y_std):.4f}, max: {np.max(y_std):.4f}")
+
+
+        # --- Train the Gaussian Process surrogate model
+        self.gp = GaussianProcessRegressor(alpha=1e-4)
+        self.gp.fit(X, y_normalized)
+
+        # --- Evaluate surrogate performance on training data
+        y_pred, y_std = self.gp.predict(X, return_std=True)
+        rmse = np.sqrt(np.mean((y_pred - y_normalized) ** 2))
+        print(f"[GP Fit] Train RMSE (normalized): {rmse:.4f}")
+        print(f"[GP Fit] Avg predictive std on train: {np.mean(y_std):.4f}")
+
+        # --- Generate candidate configurations to evaluate EI on
+        candidates = [self._sample_random_config() for _ in range(300)]
+        candidate_vectors = [self._config_to_vector(cfg) for cfg in candidates]
+
+        # --- Use the 80th percentile of recent y values for y_best
+        y_recent = y[-30:] if len(y) >= 30 else y
+        y_best_quantile = np.sort(y_recent)[int(0.8 * len(y_recent))]
+        y_best_norm = (y_best_quantile - self.y_mean) / self.y_std
+
+        # --- Dynamic xi based on recent variability
+        xi = 0.1 + 0.5 * np.std(y_recent)
+        print(f"[EI] y_best (raw): {y_best_quantile:.4f}, y_best (norm): {y_best_norm:.4f}, xi: {xi:.4f}")
+
+        # --- Compute Expected Improvement for all candidates
+        ei_values = []
+        for i, x_vec in enumerate(candidate_vectors):
             mu, sigma = self.gp.predict([x_vec], return_std=True)
+            ei = self._expected_improvement(mu[0], sigma[0], y_best_norm, xi=xi)
+            ei_values.append(ei)
+            if i < 3:
+                mu_raw = mu[0] * self.y_std + self.y_mean
+                print(f"[{i}] mu={mu[0]:.4f} (norm), mu_raw={mu_raw:.4f}, sigma={sigma[0]:.4f}, EI={ei:.6f}")
 
-            # Robust scalar extraction
-            mu_val = np.asarray(mu).item()
-            sigma_val = np.asarray(sigma).item()
+        print(f"[EI Stats] Max EI: {np.max(ei_values):.6f}, Mean EI: {np.mean(ei_values):.6f}, Non-zero EI count: {(np.array(ei_values)>1e-6).sum()}")
 
-            ei = self._expected_improvement(mu_val, sigma_val, y_best)
+        # --- Return the candidate with the highest EI
+        best_idx = np.argmax(ei_values)
+        best_config = candidates[best_idx]
+        print(f"[ASK] Selected best config at index {best_idx} with EI: {ei_values[best_idx]:.6f}")
 
-            if ei > best_ei:
-                best_ei = ei
-                best_config = config
-        if self.fidelity_param == "epoch":
-            budget = best_config[self.fidelity_param]/self.fidelity_hp.upper
-        else:
-            budget = best_config[self.fidelity_param]
+        return best_config, 5
 
+    def tell(self, config: Configuration, result: float, budget: float) -> None:
+        """
+        Record the result of evaluating a configuration.
 
-      
-        return self._strip_inactive_hyperparameters(best_config), budget
+        Args:
+            config (Configuration): The evaluated configuration.
+            result (float): The objective value obtained.
+            budget (float): The budget used (ignored in current implementation).
+        """
+        self.x.append(config)
+        self.y.append(result)
 
-
-
-    def tell(self, config: Configuration, result: float, budget) -> None:
-            x_vec = self._config_to_vector(config)
-
-            self.x.append(x_vec)
-            self.y.append(-result) 
-            # update GP
-            X = np.array(self.x)
-            Y = np.array(self.y)
-            self.gp.fit(X, Y)
-
-     
-    def _manual_sample_config(self) -> dict:
-        config = {}
-
-        # Step 1: Sample all unconditional hyperparameters
-        for hp in self.configspace.get_hyperparameters():
-            name = hp.name
-            conditions = self.configspace.get_conditions()
-            cond_dict = {cond.child.name: cond for cond in conditions}
-
-            if name not in cond_dict:
-                config[name] = self._sample_single_hp(hp)
-
-        # Step 2: Iteratively sample conditional hyperparameters
-        max_iterations = 100  # safety limit to prevent infinite loop
-        iteration = 0
-        changed = True
-
-        while changed and iteration < max_iterations:
-            changed = False
-            iteration += 1
-
-            for hp in self.configspace.get_hyperparameters():
-                name = hp.name
-                if name in config:
-                    continue
-
-                # Get all conditions where this hyperparameter is a child
-                conds = [cond for cond in self.configspace.get_conditions() if cond.child.name == name]
-
-                # If no conditions or condition is satisfied, sample the hyperparameter
-                if not conds or conds[0].evaluate(config):
-                    config[name] = self._sample_single_hp(hp)
-                    changed = True
-
-        # Check if the loop exited due to hitting the iteration limit
-        if iteration >= max_iterations:
-            raise RuntimeError("Exceeded maximum iterations while resolving conditional hyperparameters. "
-                            "Please check for circular or unsatisfiable conditions in the ConfigSpace.")
-
-        return self._strip_inactive_hyperparameters(config)
+        current_best = np.min(self.y) if self.metric == "loss" else np.max(self.y)
+        print(f"[TELL] Added config with result: {result:.4f} | Current best ({self.metric}): {current_best:.4f}")
+       
+        if np.isnan(result) or np.isinf(result):
+            print("[Warning] Received invalid result (NaN or Inf). This may break GP model.")
 
 
-    def _sample_single_hp(self, hp):
-        if isinstance(hp, UniformFloatHyperparameter):
-            return float(np.random.uniform(hp.lower, hp.upper))
-        elif isinstance(hp, UniformIntegerHyperparameter):
-            return int(np.random.randint(hp.lower, hp.upper + 1))
-        elif isinstance(hp, CategoricalHyperparameter):
-            return np.random.choice(hp.choices)
-        else:
-            raise ValueError(f"Unsupported hyperparameter type: {type(hp)}")
-        
-        
     def _config_to_vector(self, config: dict) -> np.ndarray:
+        """
+        Convert a configuration dictionary to a normalized numeric vector.
 
+        Args:
+            config (dict): A hyperparameter configuration.
+
+        Returns:
+            np.ndarray: Normalized vector representation.
+        """
         vector = []
-        for name, hp in self.hp_dict.items():
-            # Normalize float hyperparameters to [0, 1]
-            if isinstance(hp, UniformFloatHyperparameter):
-                if name in config:
-                    val = config[name]
-                    norm_val = (val - hp.lower) / (hp.upper - hp.lower)
-                    vector.append(norm_val)
-                else:
-                    vector.append(0.0)  # Default value if not present in config
+        for name in self.hp_names_in_order:
+            hp = self.hp_dict[name]
 
-            # Normalize integer hyperparameters to [0, 1]
-            elif isinstance(hp, UniformIntegerHyperparameter):
-                if name in config:
-                    val = config[name]
-                    norm_val = (val - hp.lower) / (hp.upper - hp.lower)
-                    vector.append(norm_val)
-                else:
-                    vector.append(0.0)  # Default value if not present in config
+            # Check whether the hyperparameter is active (due to conditional dependencies)
+            is_active = True
+            if name in self.configspace.get_all_conditional_hyperparameters():
+                conditions = self.configspace.get_parent_conditions_of(hp)
+                is_active = all(cond.evaluate(config) for cond in conditions)
 
-            # Encode categorical hyperparameters as one-hot vectors
+            if not is_active:
+                vector.append(0.0)
+                continue
+
+            val = config.get(name, None)
+
+            # Normalize numeric parameters
+            if isinstance(hp, (UniformFloatHyperparameter, UniformIntegerHyperparameter)):
+                if val is not None:
+                    val = float(val) if isinstance(hp, UniformFloatHyperparameter) else int(val)
+                    norm_val = (val - hp.lower) / (hp.upper - hp.lower)
+                else:
+                    norm_val = 0.0
+                vector.append(norm_val)
+
+            # Normalize categorical parameters to indices [0,1]
             elif isinstance(hp, CategoricalHyperparameter):
-                val = config.get(name, None)
-                one_hot = []
-                for choice in hp.choices:
-                    one_hot.append(1.0 if val == choice else 0.0)
-                vector.extend(one_hot)
+                if isinstance(val, tuple) and len(val) == 1:
+                    val = val[0]
+                val_str = str(val)
+                try:
+                    idx = [str(choice) for choice in hp.choices].index(val_str)
+                except ValueError:
+                    raise ValueError(f"[{name}] Value '{val}' not in choices {hp.choices}")
+                norm_val = idx / (len(hp.choices) - 1) if len(hp.choices) > 1 else 0.0
+                vector.append(norm_val)
+
+            elif isinstance(hp, Constant):
+                vector.append(1.0)
 
             else:
-                # Raise an error for unsupported hyperparameter types
-                raise ValueError(f"Unsupported hyperparameter type: {type(hp)}")
+                raise NotImplementedError(f"Unsupported hyperparameter type: {type(hp)}")
 
         return np.array(vector)
 
+    def _sample_parameter_random(self, param: Hyperparameter) -> float | int | str:
+        """
+        Sample a single random value from a hyperparameter.
 
+        Args:
+            param (Hyperparameter): A single hyperparameter.
 
-    def _vector_to_config(self, vector: np.ndarray) -> dict:
-        config = {}
-        idx = 0
-        for name, hp in self.hp_dict.items():
-            if isinstance(hp, UniformFloatHyperparameter):
-                val = vector[idx] * (hp.upper - hp.lower) + hp.lower
-                config[name] = float(val)
-                idx += 1
-            elif isinstance(hp, UniformIntegerHyperparameter):
-                val = int(round(vector[idx] * (hp.upper - hp.lower) + hp.lower))
-                config[name] = val
-                idx += 1
-            elif isinstance(hp, CategoricalHyperparameter):
-                num_choices = len(hp.choices)
-                one_hot = vector[idx:idx + num_choices]
-                choice_idx = int(np.argmax(one_hot))
-                config[name] = hp.choices[choice_idx]
-                idx += num_choices
-            else:
-                raise ValueError(f"Unsupported hyperparameter type: {type(hp)}")
+        Returns:
+            Value sampled from the parameter.
+        """
+        rng = np.random.default_rng()
+        if isinstance(param, UniformFloatHyperparameter):
+            return float(np.exp(rng.uniform(np.log(param.lower), np.log(param.upper)))) if param.log else float(rng.uniform(param.lower, param.upper))
+        elif isinstance(param, UniformIntegerHyperparameter):
+            return int(np.clip(np.rint(np.exp(rng.uniform(np.log(param.lower), np.log(param.upper)))), param.lower, param.upper)) if param.log else int(rng.integers(param.lower, param.upper + 1))
+        elif isinstance(param, CategoricalHyperparameter):
+            return str(rng.choice(param.choices))
+        elif isinstance(param, Constant):
+            return param.value
+        else:
+            raise NotImplementedError(type(param))
 
-        return config
+    def _sample_random_config(self) -> dict:
+        """
+        Sample a valid random configuration from the configspace.
 
+        Returns:
+            dict: A sampled hyperparameter configuration.
+        """
+        config_dict = {}
 
+        # Sample unconditional parameters
+        for name in self.configspace.get_all_unconditional_hyperparameters():
+            config_dict[name] = self._sample_parameter_random(self.hp_dict[name])
 
-    def _local_search(self, config: dict, y_best: float) -> dict:
-
-        improved = True
-        current_config = config
-        best_config = config
-
-        # Convert the initial configuration to a normalized vector and predict with GP
-        x_vec = self._config_to_vector(config)
-        mu, sigma = self.gp.predict([x_vec], return_std=True)
-        best_ei = self._expected_improvement(mu[0], sigma[0], y_best)
-
-        while improved:
-            improved = False
-
-            # Generate neighboring configurations by perturbing current one
-            neighbors = self._generate_neighbors(current_config)
-
-            for neighbor in neighbors:
-                # Convert neighbor to vector and compute its EI
-                x_vec = self._config_to_vector(neighbor)
-                mu, sigma = self.gp.predict([x_vec], return_std=True)
-                ei = self._expected_improvement(mu[0], sigma[0], y_best)
-
-                # If a neighbor has higher EI, move to it and repeat search
-                if ei > best_ei:
-                    best_ei = ei
-                    best_config = neighbor
-                    improved = True
-                    break  # Greedy: take the first improving neighbor
-
-            # Update the current configuration to the best one found so far
-            current_config = best_config
-
-        return best_config
-
-    def _generate_neighbors(self, config: dict) -> list[dict]:
-        neighbors = []
-        active_names = self._get_active_hyperparameters(config)
-
-        for name in active_names:
+        # Sample conditional parameters if active
+        for name in self.configspace.get_all_conditional_hyperparameters():
             hp = self.hp_dict[name]
-            if name not in config:
-                config[name] = self._sample_single_hp(hp)
+            conditions = self.configspace.get_parent_conditions_of(hp)
+            if all(cond.evaluate(config_dict) for cond in conditions):
+                config_dict[name] = self._sample_parameter_random(hp)
 
-            val = config[name]
-            base_config = config.copy()
-
-            if isinstance(hp, UniformFloatHyperparameter):
-                for _ in range(10):  # try up to 10 times to avoid duplicates
-                    step = (hp.upper - hp.lower) * 0.1
-                    delta = np.random.choice([-step, step])
-                    new_val = np.clip(val + delta, hp.lower, hp.upper)
-                    if new_val != val:
-                        new_config = base_config.copy()
-                        new_config[name] = new_val
-                        neighbors.append(new_config)
-                        break
-
-            elif isinstance(hp, UniformIntegerHyperparameter):
-                for _ in range(10):
-                    delta = np.random.choice([-1, 1])
-                    new_val = int(np.clip(val + delta, hp.lower, hp.upper))
-                    if new_val != val:
-                        new_config = base_config.copy()
-                        new_config[name] = new_val
-                        neighbors.append(new_config)
-                        break
-
-            elif isinstance(hp, CategoricalHyperparameter):
-                choices = [c for c in hp.choices if c != val]
-                if choices:
-                    new_val = np.random.choice(choices)
-                    new_config = base_config.copy()
-                    new_config[name] = new_val
-                    neighbors.append(new_config)
-
-        return neighbors
-
-
-
-    #calculate EI
-    def _expected_improvement(self, mu, sigma, best_y):
-        epsilon = 1e-8
-        #ignore the config with too small sigma for the stable result
-        if sigma < epsilon:
-            return 0.0
-        z = (best_y - mu) / sigma
-        phi = (1.0 / np.sqrt(2 * np.pi)) * np.exp(-0.5 * z**2)
-        Phi = 0.5 * (1 + np.math.erf(z / np.sqrt(2)))
-        ei = (best_y - mu) * Phi + sigma * phi
-        return ei
-
-    def _get_active_hyperparameters(self, config: dict) -> list[str]:
-
-        active = set()
-        conditions = self.configspace.get_conditions()
-
-        # Build a mapping from child hyperparameter name to its condition
-        cond_dict = {cond.child.name: cond for cond in conditions}
-
-        changed = True
-        iteration = 0
-        max_iterations = 100  # Safety limit to prevent infinite loop
-
-        while changed and iteration < max_iterations:
-            changed = False
-            iteration += 1
-
-            for hp in self.configspace.get_hyperparameters():
-                name = hp.name
-                if name in active:
-                    continue
-
-                if name not in cond_dict:
-                    # Unconditional hyperparameters are always active
-                    active.add(name)
-                    changed = True
-                else:
-                    # Add hyperparameter if its condition is satisfied under the current config
-                    cond = cond_dict[name]
-                    if cond.evaluate(config):
-                        active.add(name)
-                        changed = True
-
-        if iteration >= max_iterations:
-            raise RuntimeError("Exceeded maximum iterations in _get_active_hyperparameters. "
-                            "This may indicate circular or malformed conditional dependencies.")
-
-        return list(active)
-
-        
-    #delete all inactive hyperparameters
-    def _strip_inactive_hyperparameters(self, config: dict) -> dict:
-        active_names = set(self._get_active_hyperparameters(config))
-        return {k: v for k, v in config.items() if k in active_names}
-
+        return config_dict
