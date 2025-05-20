@@ -92,6 +92,7 @@ def main() -> None:
             ("rbv2_xgboost", "16", "trainsize", "acc"),
         ]:
             for optimiser_class in optimiser_classes:
+            for run_id in range(5):
                 print(
                     f"Executing {run_id+1}. run for {optimiser_class.__name__} on {scenario} {instance} with {fidelity_param}"
                 )
@@ -108,6 +109,9 @@ def main() -> None:
                     filename=filename,
                 )
                 print("done")
+                # GridSearch is deterministic so we only need one run
+                if optimiser_class.__name__ == "GridSearch":
+                    break
 
 
 if __name__ == "__main__":
