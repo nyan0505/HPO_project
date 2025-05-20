@@ -1,13 +1,14 @@
 from ConfigSpace import ConfigurationSpace
-from ConfigSpace.hyperparameters import Hyperparameter, Constant
-from hpo_algorithm import HPOAlgorithm
-
-import numpy as np
 from ConfigSpace.hyperparameters import (
+    Hyperparameter,
+    Constant,
     CategoricalHyperparameter,
     UniformFloatHyperparameter,
     UniformIntegerHyperparameter,
 )
+from hpo_algorithm import HPOAlgorithm
+
+import numpy as np
 
 class SuccessiveHalving(HPOAlgorithm):
     def __init__(self, configspace: ConfigurationSpace, fidelity_param: str, metric: str):
@@ -15,113 +16,132 @@ class SuccessiveHalving(HPOAlgorithm):
         Initialize the Successive Halving (SH) algorithm.
 
         Args:
-            configspace (ConfigurationSpace): The search space for hyperparameter configurations.
-            fidelity_param (str): The name of the fidelity parameter (e.g., 'epoch' or 'trainsize').
-            metric (str): The performance metric to optimize (e.g., 'accuracy' or 'loss').
+            configspace (ConfigurationSpace): Search space for hyperparameter configurations.
+            fidelity_param (str): Name of the fidelity parameter (e.g., 'epoch', 'trainsize').
+            metric (str): Performance metric to optimize (e.g., 'accuracy', 'loss').
         """
         self.configspace = configspace
         self.fidelity_param = fidelity_param
         self.metric = metric
 
-        self.eta = 2  # Halving rate: only the top 1/eta configurations survive each round
+        # Halving rate η. In each rung, only the top 1/η configurations are promoted.
+        self.eta = 2
 
-        # Set fidelity budget range depending on the fidelity type
+        # Define the minimum and maximum budgets depending on the fidelity type.
         if fidelity_param == "epoch":
-            self.min_budget, self.max_budget = 1, 81
+            self.min_budget, self.max_budget = 1, 81  # epoch budget scales exponentially
         elif fidelity_param == "trainsize":
-            self.min_budget, self.max_budget = 0.3, 1.0
+            self.min_budget, self.max_budget = 0.3, 1.0  # dataset fraction for fidelity
 
+        # Dictionary of hyperparameters for quick access
         self.hp_dict = {hp.name: hp for hp in self.configspace.get_hyperparameters()}
 
-        # Initial set of random configurations (uniformly sampled)
+        # Sample an initial pool of 64 random configurations
         self.configs = [self._sample_random_config() for _ in range(64)]
 
-        self.rung = 0  # Current "round" of SH
-        self.max_rung = int(np.floor(np.log(self.max_budget / self.min_budget) / np.log(self.eta)))
-        self.current_index = 0  # Pointer to current config being evaluated in this rung
+        # Rung tracks the current iteration in SH (i.e., depth level in bracket)
+        self.rung = 0
 
-        # Dictionary to store results: config (as tuple) -> list of (budget, score)
+        # Maximum possible rung level given the budget range and η
+        self.max_rung = int(np.floor(np.log(self.max_budget / self.min_budget) / np.log(self.eta)))
+
+        # Index pointer to track current configuration in the list
+        self.current_index = 0
+
+        # Dictionary for storing evaluation results: config (as tuple) -> list of (budget, score)
         self.results = {}
 
     def ask(self) -> tuple[dict, float]:
         """
-        Return the next configuration and budget to evaluate.
+        Suggest the next configuration and budget to evaluate.
 
         Returns:
-            tuple:
-                config (dict): Suggested configuration.
-                budget (float): Fidelity budget to use for evaluation.
+            config (dict): Configuration dictionary.
+            budget (float): Corresponding fidelity budget for evaluation.
         """
+        # If all rungs are complete or no configs left, stop asking
         if self.rung > self.max_rung or len(self.configs) == 0:
             return None, None
 
+        # If all configs in current rung have been evaluated, do not proceed
         if self.current_index >= len(self.configs):
             return None, None
 
         config = self.configs[self.current_index]
 
-        # Compute budget for the current rung
+        # Compute budget for the current rung (exponential increase)
         budget = self.min_budget * (self.eta ** self.rung)
+
+        # Ensure budget matches the expected type/format
         if self.fidelity_param == "epoch":
-            budget = int(budget)
+            budget = int(budget)  # epochs must be integers
         else:
-            budget = round(min(budget, self.max_budget), 3)
+            budget = round(min(budget, self.max_budget), 3)  # clip float budgets to max
 
         return config, budget
 
     def tell(self, config, val, budget) -> None:
         """
-        Record the result of evaluating a configuration at a given budget.
+        Record the result from evaluating a configuration.
 
         Args:
             config (dict): The configuration evaluated.
-            val (float): The observed performance value.
-            budget (float): The budget used in this evaluation.
+            val (float): Observed performance.
+            budget (float): Budget used in evaluation.
         """
-        key = tuple(sorted(config.items()))  # Use a tuple of sorted items as a hashable key
+        # Use a tuple of sorted config items as a unique, hashable key
+        key = tuple(sorted(config.items()))
         if key not in self.results:
             self.results[key] = []
         self.results[key].append((budget, val))
 
-        self.current_index += 1  # Move to the next configuration in current rung
+        # Move pointer to next config in the current rung
+        self.current_index += 1
 
-        # If current rung is complete, promote the top configurations
+        # If all configs in this rung have been evaluated
         if self.current_index >= len(self.configs):
             self.rung += 1
-            self.current_index = 0
+            self.current_index = 0  # reset index for new configs
 
-            # Determine budget of the previous rung
+            # Budget used in the previous rung
             prev_budget = self.min_budget * (self.eta ** (self.rung - 1))
             prev_budget = int(prev_budget) if self.fidelity_param == "epoch" else round(prev_budget, 3)
 
-            # Filter results that were evaluated with the previous budget
+            # Gather only those configurations evaluated at the previous budget
             configs_with_score = [
                 (cfg, vals[-1][1]) for cfg, vals in self.results.items()
                 if vals[-1][0] == prev_budget
             ]
 
+            # If no configs were evaluated in previous rung (shouldn't happen normally)
             if not configs_with_score:
                 self.configs = []
                 return
 
-            # Select top 1/eta configurations for the next rung
-            sorted_configs = sorted(configs_with_score, key=lambda x: x[1], reverse=True)
-            self.configs = [dict(cfg) for cfg, _ in sorted_configs[:max(1, len(sorted_configs) // self.eta)]]
+            # Select the top-performing 1/η configurations to advance
+            reverse = self.metric != "loss"  # higher-is-better unless optimizing loss
+            sorted_configs = sorted(configs_with_score, key=lambda x: x[1], reverse=reverse)
+
+            # Keep top configs for next rung; at least one survives
+            num_promoted = max(1, len(sorted_configs) // self.eta)
+            self.configs = [dict(cfg) for cfg, _ in sorted_configs[:num_promoted]]
 
     def _sample_parameter_random(self, param: Hyperparameter) -> float | int | str:
         """
-        Randomly sample a value for a single hyperparameter.
+        Randomly sample a value for a single hyperparameter, accounting for log-scale.
 
         Args:
-            param (Hyperparameter): The hyperparameter to sample from.
+            param (Hyperparameter): Hyperparameter object.
 
         Returns:
-            A sampled value: float, int, or str depending on the hyperparameter type.
+            A random value sampled from the hyperparameter domain.
         """
         rng = np.random.default_rng()
         if isinstance(param, UniformFloatHyperparameter):
+            # If log scale is specified, sample in log space
             return float(np.exp(rng.uniform(np.log(param.lower), np.log(param.upper)))) if param.log else float(rng.uniform(param.lower, param.upper))
         elif isinstance(param, UniformIntegerHyperparameter):
+            # Integer values must be rounded and clipped to bounds
             return int(np.clip(np.rint(np.exp(rng.uniform(np.log(param.lower), np.log(param.upper)))), param.lower, param.upper)) if param.log else int(rng.integers(param.lower, param.upper + 1))
         elif isinstance(param, CategoricalHyperparameter):
             return str(rng.choice(param.choices))
@@ -132,21 +152,23 @@ class SuccessiveHalving(HPOAlgorithm):
 
     def _sample_random_config(self) -> dict:
         """
-        Sample a valid random configuration, handling conditional hyperparameters properly.
+        Generate a random configuration by sampling all unconditional and valid conditional parameters.
 
         Returns:
-            dict: A fully-specified configuration dictionary.
+            config_dict (dict): Fully specified configuration.
         """
         config_dict = {}
 
-        # Sample unconditional hyperparameters
+        # Sample all unconditional hyperparameters
         for name in self.configspace.get_all_unconditional_hyperparameters():
             config_dict[name] = self._sample_parameter_random(self.hp_dict[name])
 
-        # Sample conditional hyperparameters only if their conditions are satisfied
+        # Sample conditional hyperparameters only if conditions are satisfied
         for name in self.configspace.get_all_conditional_hyperparameters():
             hp = self.hp_dict[name]
             conditions = self.configspace.get_parent_conditions_of(hp)
+
+            # Only include this conditional parameter if all parent conditions are satisfied
             if all(cond.evaluate(config_dict) for cond in conditions):
                 config_dict[name] = self._sample_parameter_random(hp)
 
