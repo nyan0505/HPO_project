@@ -24,14 +24,18 @@ class SuccessiveHalving(HPOAlgorithm):
         self.fidelity_param = fidelity_param
         self.metric = metric
 
-        # Halving rate η. In each rung, only the top 1/η configurations are promoted.
+        # Default halving rate η
         self.eta = 2
 
-        # Define the minimum and maximum budgets depending on the fidelity type.
+        # Adjust min/max budget and eta based on the fidelity parameter
         if fidelity_param == "epoch":
-            self.min_budget, self.max_budget = 1, 81  # epoch budget scales exponentially
+            self.min_budget, self.max_budget = 1, 81  # Suitable for nb301-like tasks
+            self.eta = 2  # Standard halving rate
+
         elif fidelity_param == "trainsize":
-            self.min_budget, self.max_budget = 0.3, 1.0  # dataset fraction for fidelity
+            # Use finer-grained fidelity settings for datasets like xgboost
+            self.min_budget, self.max_budget = 0.05, 1.0
+            self.eta = 1.5  # Smaller halving rate → more rungs
 
         # Dictionary of hyperparameters for quick access
         self.hp_dict = {hp.name: hp for hp in self.configspace.get_hyperparameters()}
@@ -39,16 +43,16 @@ class SuccessiveHalving(HPOAlgorithm):
         # Sample an initial pool of 64 random configurations
         self.configs = [self._sample_random_config() for _ in range(64)]
 
-        # Rung tracks the current iteration in SH (i.e., depth level in bracket)
+        # Current depth level (rung) in SH
         self.rung = 0
 
-        # Maximum possible rung level given the budget range and η
+        # Compute the max rung possible given budget range and η
         self.max_rung = int(np.floor(np.log(self.max_budget / self.min_budget) / np.log(self.eta)))
 
-        # Index pointer to track current configuration in the list
+        # Pointer to current configuration in the configs list
         self.current_index = 0
 
-        # Dictionary for storing evaluation results: config (as tuple) -> list of (budget, score)
+        # Store evaluation results: config → list of (budget, score)
         self.results = {}
 
     def ask(self) -> tuple[dict, float]:
@@ -123,8 +127,11 @@ class SuccessiveHalving(HPOAlgorithm):
             sorted_configs = sorted(configs_with_score, key=lambda x: x[1], reverse=reverse)
 
             # Keep top configs for next rung; at least one survives
+            # Keep top configs for next rung; at least one survives
             num_promoted = max(1, len(sorted_configs) // self.eta)
+            num_promoted = int(num_promoted)  # Fix: ensure slice index is int
             self.configs = [dict(cfg) for cfg, _ in sorted_configs[:num_promoted]]
+
 
     def _sample_parameter_random(self, param: Hyperparameter) -> float | int | str:
         """
