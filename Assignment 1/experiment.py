@@ -21,6 +21,7 @@ def run(
     total_budget: float,
     metric: str,
     filename: str | None = None,
+    run_id: int = 0,
 ) -> None:
     """
     Run the specified optimiser on the given benchmark.
@@ -35,6 +36,7 @@ def run(
     configspace = bench._get_config_space()
 
     optimiser = optimiser_class(configspace, fidelity_param, metric)
+    optimiser.seed = run_id  # Makes the runs reproducable
 
     runs = []
     # Run the optimiser on the benchmark
@@ -106,6 +108,7 @@ def main() -> None:
                     total_budget,
                     metric,
                     filename=filename,
+                    run_id=run_id,
                 )
                 print("done")
                 # GridSearch is deterministic so we only need one run

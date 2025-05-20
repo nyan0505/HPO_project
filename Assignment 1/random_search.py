@@ -151,9 +151,13 @@ class RandomSearch(HPOAlgorithm):
             raise NotImplementedError(DONT_SUPPORT_GENERIC_CS)
         self.fidelity_max = self.configspace[self.fidelity_param].upper
         self.metric = metric
+        self.seed = 0
+        self._rng = None
 
     def ask(self) -> tuple[dict, float]:
-        config_dict = sample_configspace_random(self.configspace)
+        if self._rng is None:
+            self._rng = np.random.default_rng(self.seed)
+        config_dict = sample_configspace_random(self.configspace, random_=self._rng)
         # We sample with max fidelity
         config_dict[self.fidelity_param] = self.fidelity_max
         return config_dict, config_dict[self.fidelity_param] / self.fidelity_max
