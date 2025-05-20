@@ -3,7 +3,6 @@
 from typing import TYPE_CHECKING, TypeAlias, cast
 
 import numpy as np
-from hpo_algorithm import HPOAlgorithm
 from numpy.random._generator import Generator as RNG  # type: ignore
 
 if TYPE_CHECKING:  # using type hinting stubs
@@ -32,20 +31,44 @@ else:
         UniformIntegerHyperparameter,
     )
 
-HPValue: TypeAlias = int | float | str
+from common import DONT_SUPPORT_GENERIC_CS, HPValue, get_param_by_name
+from hpo_algorithm import HPOAlgorithm
 
 
-def get_param_by_name(cs: ConfigurationSpace, param_name: str) -> Hyperparameter:
-    """
-    Helper function that unwraps the optional we get from ConfigSpace.get and
-    improves type hinting by forcing return type to be Hyperparameter
-    """
-    param = cs.get(param_name)
-    if param is None:
-        raise ValueError(
-            f"Parameter {param_name} is not part of the ConfigurationSpace."
+def _sample_parameter_random_uniform_float(
+    param: Hyperparameter, num_samples: int, rng: RNG
+) -> float | list[float]:
+    if param.log:
+        log_samples = rng.uniform(
+            np.log(param.lower), np.log(param.upper), size=num_samples
         )
-    return cast(Hyperparameter, param)
+        samples = np.exp(log_samples)
+    else:
+        samples = rng.uniform(param.lower, param.upper, size=num_samples)
+    assert samples.shape == (num_samples,)
+    if num_samples == 1:
+        return float(samples[0])
+    return list(map(float, samples))
+
+
+def _sample_parameter_random_uniform_int(
+    param: Hyperparameter, num_samples: int, rng: RNG
+) -> int | list[int]:
+    if param.log:
+        log_samples = rng.uniform(
+            np.log(param.lower), np.log(param.upper), size=num_samples
+        )
+        samples = np.clip(
+            np.rint(np.exp(log_samples)), param.lower, param.upper
+        ).astype(int)
+    else:
+        samples = rng.integers(
+            param.lower, param.upper, size=num_samples, endpoint=True
+        )
+    assert samples.shape == (num_samples,)
+    if num_samples == 1:
+        return int(samples[0])
+    return list(map(int, samples))
 
 
 def sample_parameter_random(
@@ -67,33 +90,9 @@ def sample_parameter_random(
     assert isinstance(rng, RNG)
 
     if isinstance(param, UniformFloatHyperparameter):
-        if param.log:
-            log_samples = rng.uniform(
-                np.log(param.lower), np.log(param.upper), size=num_samples
-            )
-            samples = np.exp(log_samples)
-        else:
-            samples = rng.uniform(param.lower, param.upper, size=num_samples)
-        assert samples.shape == (num_samples,)
-        if num_samples == 1:
-            return float(samples[0])
-        return list(map(float, samples))
+        return _sample_parameter_random_uniform_float(param, num_samples, rng)
     if isinstance(param, UniformIntegerHyperparameter):
-        if param.log:
-            log_samples = rng.uniform(
-                np.log(param.lower), np.log(param.upper), size=num_samples
-            )
-            samples = np.clip(
-                np.rint(np.exp(log_samples)), param.lower, param.upper
-            ).astype(int)
-        else:
-            samples = rng.integers(
-                param.lower, param.upper, size=num_samples, endpoint=True
-            )
-        assert samples.shape == (num_samples,)
-        if num_samples == 1:
-            return int(samples[0])
-        return list(map(int, samples))
+        return _sample_parameter_random_uniform_int(param, num_samples, rng)
     if isinstance(param, CategoricalHyperparameter):
         samples = rng.choice(param.choices, size=num_samples, replace=True)
         assert samples.shape == (num_samples,)
@@ -144,6 +143,12 @@ class RandomSearch(HPOAlgorithm):
     ):
         self.configspace = configspace
         self.fidelity_param = fidelity_param
+        if self.fidelity_param == "trainsize":
+            self.fidelity_value = 0.5
+        elif self.fidelity_param == "epoch":
+            self.fidelity_value = 89 // 2
+        else:
+            raise NotImplementedError(DONT_SUPPORT_GENERIC_CS)
         self.fidelity_max = self.configspace[self.fidelity_param].upper
         self.metric = metric
 
