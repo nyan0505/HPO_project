@@ -17,7 +17,6 @@ from sklearn.inspection import permutation_importance
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import OneHotEncoder
 
-# use the script's own directory as root
 script_dir = Path(__file__).resolve().parent
 results_dir = script_dir
 
