@@ -72,12 +72,12 @@ def format_run_filename(
     optimiser_name: str, scenario: str, instance: str, run_id: int
 ) -> str:
     """Formats the run filename, incorporating the run id."""
-    return f"{optimiser_name}_{scenario}_{instance}_{run_id}.rkl"
+    return f"{optimiser_name}_{scenario}_{instance}_{run_id}.pkl"
 
 
 def main() -> None:
     """Runs the experiment for the two benchmarks and all four optimiser classes."""
-    total_budget = 500.0
+    total_budget = 1000.0
 
     optimiser_classes = [
         RandomSearch,
