@@ -9,205 +9,131 @@ from ConfigSpace.hyperparameters import (
     Hyperparameter
 )
 from hpo_algorithm import HPOAlgorithm
+from scipy.stats import norm
 
 class BayesianOptimisation(HPOAlgorithm):
     def __init__(self, configspace: ConfigurationSpace, fidelity_param: str, metric: str):
-        """
-        Initialize the Bayesian Optimization algorithm.
-
-        Args:
-            configspace (ConfigurationSpace): The search space for hyperparameters.
-            fidelity_param (str): The name of the fidelity parameter (e.g., epoch, dataset fraction).
-            metric (str): The optimization objective (e.g., 'accuracy' or 'loss').
-        """
+        # Initialize configuration space and store fidelity parameter (e.g., 'epoch')
         self.configspace = configspace
         self.fidelity_param = fidelity_param
         self.metric = metric
 
+        # Create a dictionary to easily access hyperparameters by name
         self.hp_dict = {hp.name: hp for hp in configspace.get_hyperparameters()}
-        self.hp_names_in_order = [hp.name for hp in configspace.get_hyperparameters()]
-        self.fidelity_hp = self.hp_dict[fidelity_param]
 
-        self.x = []  # List of configuration vectors
-        self.y = []  # List of corresponding objective values
-        self.gp = GaussianProcessRegressor(alpha=1e-4, normalize_y=True)  # GP model for surrogate
+        # Maintain the consistent order of hyperparameter names (excluding fidelity param)
+        self.hp_names_in_order = [hp.name for hp in configspace.get_hyperparameters() if hp.name != fidelity_param]
 
-        self.n_init = 10  # Number of initial random samples
+        # Stores configurations and results from previous evaluations
+        self.x = []
+        self.y = []
 
-    def _expected_improvement(self, mu, sigma, y_best, xi=0.1, eps=1e-6):
+        # Initialize the Gaussian Process regressor
+        self.gp = GaussianProcessRegressor()
+
+        # Number of initial random configurations to evaluate before using BO
+        self.n_init = 5
+
+    def _expected_improvement(self, mu: float, sigma: float, y_best: float, xi: float = 0.001, eps: float = 1e-8) -> float:
         """
-        Compute the Expected Improvement (EI) acquisition function.
-
-        Args:
-            mu (float): GP-predicted mean.
-            sigma (float): GP-predicted standard deviation.
-            y_best (float): Best observed (normalized) value so far.
-            xi (float): Exploration-exploitation trade-off parameter.
-            eps (float): Small value to avoid division by zero.
-
-        Returns:
-            float: Expected Improvement value.
+        Compute the Expected Improvement acquisition value.
+        mu: predicted mean from the GP
+        sigma: predicted standard deviation
+        y_best: best observed value so far (in normalized scale)
+        xi: exploration-exploitation trade-off parameter (smaller favors exploitation)
         """
         if sigma < eps:
-            return 0.0
-        z = (mu - y_best - xi) / sigma
-        from scipy.stats import norm
-        return (mu - y_best - xi) * norm.cdf(z) + sigma * norm.pdf(z)
-    
+            return 0.0  # Avoid division by zero or numerical instability
+
+        # Slightly shrink sigma to promote exploration without becoming too aggressive
+        adjusted_sigma = sigma * 0.8
+        z = (mu - y_best - xi) / adjusted_sigma
+        return (mu - y_best - xi) * norm.cdf(z) + adjusted_sigma * norm.pdf(z)
+
     def ask(self) -> tuple[dict, float]:
         """
-        Suggest the next configuration to evaluate.
-
-        Returns:
-            tuple:
-                - config (dict): Suggested configuration.
-                - budget (float): Budget (fixed at 5 in this implementation).
+        Suggest the next configuration and fidelity (budget) level to evaluate.
+        Returns a tuple (config_dict, budget).
         """
-        # --- Initial random sampling phase
+        # Use random sampling in the initial phase for better coverage of the search space
         if len(self.x) < self.n_init:
-            print(f"[Init phase] Sampling random config ({len(self.x)+1}/{self.n_init})")
-            return self._sample_random_config(), 1
+            config = self._sample_random_config()
 
-        # --- Prepare training data
+            # Set initial budget (hardcoded to 3 or 0.3 depending on fidelity param scale)
+            config[self.fidelity_param] = 3 if self.fidelity_param == "epoch" else 0.3
+            return config, 5  # Return a small budget to allow cheap early exploration
+
+        # Prepare training data for GP: inputs X and targets y
         X = np.array([self._config_to_vector(cfg) for cfg in self.x])
         y = np.array(self.y)
 
-        # --- Normalize target values
-                # --- Normalize target values
-        self.y_mean = np.mean(y)
-        self.y_std = np.std(y) + 1e-8
-        y_normalized = (y - self.y_mean) / self.y_std
+        # Refit GP using normalized targets to improve numerical stability and learning
+        self.gp = GaussianProcessRegressor(alpha=1e-2, normalize_y=True)
+        self.gp.fit(X, y)
 
-        print(f"\n[Normalization] y_mean: {self.y_mean:.6f}, y_std: {self.y_std:.6f}")
-        print(f"[Normalization] Last 5 y (raw): {y[-5:]}")
-        print(f"[Normalization] Last 5 y (norm): {y_normalized[-5:]}")
-        print(f"[Normalization] Norm min: {np.min(y_normalized):.4f}, max: {np.max(y_normalized):.4f}, mean: {np.mean(y_normalized):.4f}")
+        # Manually normalize targets to ensure consistent scaling in EI computation
+        y_mean = np.mean(y)
+        y_std = np.std(y) if np.std(y) > 1e-8 else 1.0
+        y_normalized = (y - y_mean) / y_std
+        y_best = np.mean(y_normalized)  # Use mean of normalized y as current "best"
 
-        if np.std(y_normalized) < 1e-3:
-            print("[Warning] Normalized y has very low variance. GP predictions may be unstable.")
+        # Sample multiple random configurations as candidates for evaluation
+        candidates = [self._sample_random_config() for _ in range(100)]
+        candidate_vectors = np.array([self._config_to_vector(cfg) for cfg in candidates])
 
-        # --- Train the Gaussian Process surrogate model
-        self.gp = GaussianProcessRegressor(alpha=1e-4)
-        self.gp.fit(X, y_normalized)
-
-        # --- Evaluate GP fit on training data
-        y_pred, y_std = self.gp.predict(X, return_std=True)
-        rmse = np.sqrt(np.mean((y_pred - y_normalized) ** 2))
-        print(f"[GP Fit] Train RMSE: {rmse:.6f}")
-        print(f"[GP Fit] Predicted mean range: [{np.min(y_pred):.4f}, {np.max(y_pred):.4f}]")
-        print(f"[GP Fit] Average predictive std: {np.mean(y_std):.6f}, min: {np.min(y_std):.4f}, max: {np.max(y_std):.4f}")
-
-
-        # --- Train the Gaussian Process surrogate model
-        self.gp = GaussianProcessRegressor(alpha=1e-4)
-        self.gp.fit(X, y_normalized)
-
-        # --- Evaluate surrogate performance on training data
-        y_pred, y_std = self.gp.predict(X, return_std=True)
-        rmse = np.sqrt(np.mean((y_pred - y_normalized) ** 2))
-        print(f"[GP Fit] Train RMSE (normalized): {rmse:.4f}")
-        print(f"[GP Fit] Avg predictive std on train: {np.mean(y_std):.4f}")
-
-        # --- Generate candidate configurations to evaluate EI on
-        candidates = [self._sample_random_config() for _ in range(300)]
-        candidate_vectors = [self._config_to_vector(cfg) for cfg in candidates]
-
-        # --- Use the 80th percentile of recent y values for y_best
-        y_recent = y[-30:] if len(y) >= 30 else y
-        y_best_quantile = np.sort(y_recent)[int(0.8 * len(y_recent))]
-        y_best_norm = (y_best_quantile - self.y_mean) / self.y_std
-
-        # --- Dynamic xi based on recent variability
-        xi = 0.1 + 0.5 * np.std(y_recent)
-        print(f"[EI] y_best (raw): {y_best_quantile:.4f}, y_best (norm): {y_best_norm:.4f}, xi: {xi:.4f}")
-
-        # --- Compute Expected Improvement for all candidates
+        # Compute Expected Improvement for each candidate
+        xi = 1  # Use a large xi initially to encourage exploration
         ei_values = []
-        for i, x_vec in enumerate(candidate_vectors):
+        for x_vec in candidate_vectors:
             mu, sigma = self.gp.predict([x_vec], return_std=True)
-            ei = self._expected_improvement(mu[0], sigma[0], y_best_norm, xi=xi)
+            ei = self._expected_improvement(mu[0], sigma[0], y_best, xi=xi)
             ei_values.append(ei)
-            if i < 3:
-                mu_raw = mu[0] * self.y_std + self.y_mean
-                print(f"[{i}] mu={mu[0]:.4f} (norm), mu_raw={mu_raw:.4f}, sigma={sigma[0]:.4f}, EI={ei:.6f}")
 
-        print(f"[EI Stats] Max EI: {np.max(ei_values):.6f}, Mean EI: {np.mean(ei_values):.6f}, Non-zero EI count: {(np.array(ei_values)>1e-6).sum()}")
-
-        # --- Return the candidate with the highest EI
+        # Select candidate with the highest EI
         best_idx = np.argmax(ei_values)
         best_config = candidates[best_idx]
-        print(f"[ASK] Selected best config at index {best_idx} with EI: {ei_values[best_idx]:.6f}")
 
-        return best_config, 5
+        # Estimate budget based on fidelity parameter
+        budget = best_config[self.fidelity_param] / 5 if self.fidelity_param == "epoch" else 10
+        return best_config, budget
 
     def tell(self, config: Configuration, result: float, budget: float) -> None:
         """
-        Record the result of evaluating a configuration.
-
-        Args:
-            config (Configuration): The evaluated configuration.
-            result (float): The objective value obtained.
-            budget (float): The budget used (ignored in current implementation).
+        Report the result of evaluating a configuration.
+        Stores the configuration and observed result.
         """
         self.x.append(config)
         self.y.append(result)
+        # (Optional) Could track best-so-far value here, depending on the use case
 
-        current_best = np.min(self.y) if self.metric == "loss" else np.max(self.y)
-        print(f"[TELL] Added config with result: {result:.4f} | Current best ({self.metric}): {current_best:.4f}")
-       
-        if np.isnan(result) or np.isinf(result):
-            print("[Warning] Received invalid result (NaN or Inf). This may break GP model.")
-
-
-    def _config_to_vector(self, config: dict) -> np.ndarray:
+    def _config_to_vector(self, config) -> np.ndarray:
         """
-        Convert a configuration dictionary to a normalized numeric vector.
-
-        Args:
-            config (dict): A hyperparameter configuration.
-
-        Returns:
-            np.ndarray: Normalized vector representation.
+        Convert a configuration dictionary to a normalized numeric vector for the GP.
+        Fidelity parameter is excluded from the vector.
         """
+        if isinstance(config, Configuration):
+            config = config.get_dictionary()
+
         vector = []
         for name in self.hp_names_in_order:
             hp = self.hp_dict[name]
-
-            # Check whether the hyperparameter is active (due to conditional dependencies)
-            is_active = True
-            if name in self.configspace.get_all_conditional_hyperparameters():
-                conditions = self.configspace.get_parent_conditions_of(hp)
-                is_active = all(cond.evaluate(config) for cond in conditions)
-
-            if not is_active:
-                vector.append(0.0)
-                continue
-
             val = config.get(name, None)
 
-            # Normalize numeric parameters
+            # Normalize float/integer hyperparameters to [0, 1]
             if isinstance(hp, (UniformFloatHyperparameter, UniformIntegerHyperparameter)):
-                if val is not None:
-                    val = float(val) if isinstance(hp, UniformFloatHyperparameter) else int(val)
-                    norm_val = (val - hp.lower) / (hp.upper - hp.lower)
-                else:
-                    norm_val = 0.0
+                norm_val = (float(val) - hp.lower) / (hp.upper - hp.lower) if val is not None else 0.0
                 vector.append(norm_val)
 
-            # Normalize categorical parameters to indices [0,1]
+            # Encode categorical variables as normalized indices
             elif isinstance(hp, CategoricalHyperparameter):
-                if isinstance(val, tuple) and len(val) == 1:
-                    val = val[0]
-                val_str = str(val)
-                try:
-                    idx = [str(choice) for choice in hp.choices].index(val_str)
-                except ValueError:
-                    raise ValueError(f"[{name}] Value '{val}' not in choices {hp.choices}")
-                norm_val = idx / (len(hp.choices) - 1) if len(hp.choices) > 1 else 0.0
+                choices = [str(choice) for choice in hp.choices]
+                idx = choices.index(str(val)) if val is not None else 0
+                norm_val = idx / (len(choices) - 1) if len(choices) > 1 else 0.0
                 vector.append(norm_val)
 
+            # Constant hyperparameters are inserted as-is
             elif isinstance(hp, Constant):
-                vector.append(1.0)
+                vector.append(float(hp.value))
 
             else:
                 raise NotImplementedError(f"Unsupported hyperparameter type: {type(hp)}")
@@ -216,40 +142,41 @@ class BayesianOptimisation(HPOAlgorithm):
 
     def _sample_parameter_random(self, param: Hyperparameter) -> float | int | str:
         """
-        Sample a single random value from a hyperparameter.
-
-        Args:
-            param (Hyperparameter): A single hyperparameter.
-
-        Returns:
-            Value sampled from the parameter.
+        Randomly sample a single hyperparameter value.
+        Respects log scale where applicable.
         """
         rng = np.random.default_rng()
+
         if isinstance(param, UniformFloatHyperparameter):
             return float(np.exp(rng.uniform(np.log(param.lower), np.log(param.upper)))) if param.log else float(rng.uniform(param.lower, param.upper))
+
         elif isinstance(param, UniformIntegerHyperparameter):
-            return int(np.clip(np.rint(np.exp(rng.uniform(np.log(param.lower), np.log(param.upper)))), param.lower, param.upper)) if param.log else int(rng.integers(param.lower, param.upper + 1))
+            if param.log:
+                sampled = int(np.clip(np.rint(np.exp(rng.uniform(np.log(param.lower), np.log(param.upper)))), param.lower, param.upper))
+            else:
+                sampled = int(rng.integers(param.lower, param.upper + 1))
+            return sampled
+
         elif isinstance(param, CategoricalHyperparameter):
             return str(rng.choice(param.choices))
+
         elif isinstance(param, Constant):
             return param.value
+
         else:
             raise NotImplementedError(type(param))
 
     def _sample_random_config(self) -> dict:
         """
-        Sample a valid random configuration from the configspace.
-
-        Returns:
-            dict: A sampled hyperparameter configuration.
+        Randomly sample a full configuration, satisfying all conditions in the config space.
         """
         config_dict = {}
 
-        # Sample unconditional parameters
+        # Sample all unconditional hyperparameters
         for name in self.configspace.get_all_unconditional_hyperparameters():
             config_dict[name] = self._sample_parameter_random(self.hp_dict[name])
 
-        # Sample conditional parameters if active
+        # Sample conditional hyperparameters only if their conditions are satisfied
         for name in self.configspace.get_all_conditional_hyperparameters():
             hp = self.hp_dict[name]
             conditions = self.configspace.get_parent_conditions_of(hp)
