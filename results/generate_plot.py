@@ -28,14 +28,16 @@ pkl_paths = list(results_dir.glob("*.pkl"))
 total_iters = len(pkl_paths)
 
 
-def _run_iteration_sorted(data: list[DataObject]) -> None:
+def _run_iteration_sorted(data: list[DataObject]) -> list[float]:
     accs = sorted([acc for _, acc in data])
     plt.plot(range(len(accs)), accs)
+    return accs
 
 
-def _run_iteration_normal(data: list[DataObject]) -> None:
+def _run_iteration_normal(data: list[DataObject]) -> list[float]:
     accs = [acc for _, acc in data]
     plt.plot(range(len(accs)), accs)
+    return accs
 
 
 def run_iteration(iteration: int, pkl_path: Path) -> None:
@@ -53,14 +55,30 @@ def run_iteration(iteration: int, pkl_path: Path) -> None:
     with pkl_path.open("rb") as fh:
         data: list[DataObject] = pickle.load(fh)
 
-    print(f"{iteration}/{total_iters} " f"({iteration/total_iters:.2%}) - {pkl_path}")
+    print(f"{iteration}/{total_iters} ({iteration/total_iters:.2%}) - {pkl_path}")
     t0 = time.perf_counter()
 
     fig, ax = plt.subplots(figsize=(20, 10))
     if "RandomSearch" in pkl_path.name:
-        _run_iteration_sorted(data)
+        accs = _run_iteration_sorted(data)
     else:
-        _run_iteration_normal(data)
+        accs = _run_iteration_normal(data)
+
+    max_acc = max(accs)
+    ax.axhline(y=max_acc, linestyle="--", linewidth=1, color="red")
+
+    yticks = list(ax.get_yticks()) + [max_acc]
+    ax.set_yticks(sorted(set(yticks)))
+
+    ax.text(
+        x=0,
+        y=max_acc,
+        s=f"Max: {max_acc:.4f}",
+        va="bottom",
+        ha="left",
+        fontsize=10,
+        color="red",
+    )
 
     ax.set_xlabel("Iteration")
     ax.set_ylabel("Accuracy")
@@ -71,7 +89,7 @@ def run_iteration(iteration: int, pkl_path: Path) -> None:
     plt.close(fig)
 
     t1 = time.perf_counter()
-    print(f"Wrote {out_png.relative_to(script_dir.parent)}, " f"took {t1 - t0:.2f} s.")
+    print(f"Wrote {out_png.relative_to(script_dir.parent)}, took {t1 - t0:.2f} s.")
 
 
 def main() -> None:
@@ -80,7 +98,7 @@ def main() -> None:
         try:
             run_iteration(iteration, pkl_path)
         except Exception as e:  # type: ignore
-            print(f"Got excepction on iteration {iteration} - {pkl_path}: {e}")
+            print(f"Got exception on iteration {iteration} - {pkl_path}: {e}")
 
 
 if __name__ == "__main__":

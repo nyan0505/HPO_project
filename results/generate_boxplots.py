@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""generate_boxplots.py"""
+"""generate_boxplots.py
+
+Creates a full‐feature box-plot for every *.pkl in the working
+directory.  If the permutation-importance result has more than
+eight features, an additional “small” plot (top-8 features only)
+is saved with the prefix ``Boxplot_Small_``.  Both images are
+individually skipped when they already exist.
+"""
+
+from __future__ import annotations
 
 import pickle
 import time
@@ -28,24 +37,31 @@ pkl_paths = list(results_dir.glob("*.pkl"))
 total_iters = len(pkl_paths)
 
 
+PREFIX_TO_REMOVE = "NetworkSelectorDatasetInfo_COLON_darts_COLON_"
+
+
 def run_iteration(iteration: int, pkl_path: Path) -> None:
-    """Processes the file pointing to pkl_path."""
-    # prepare output path and skip if it already exists
+    """Process a single pickle file and write one or two box-plots."""
     out_png = results_dir / f"Boxplot_{pkl_path.stem}.png"
-    if out_png.exists():
+    out_png_small = results_dir / f"Boxplot_Small_{pkl_path.stem}.png"
+
+    # Fast-path skip: if both images already exist we can bail out early
+    if out_png.exists() and out_png_small.exists():
         print(
             f"{iteration}/{total_iters} "
-            f"({iteration/total_iters:.2%}) - Skipping {pkl_path.name},"
-            f" output {out_png.name} already exists."
+            f"({iteration/total_iters:.2%}) - Skipping {pkl_path.name}, "
+            "both output files already exist."
         )
         return
 
     with pkl_path.open("rb") as fh:
         data: list[DataObject] = pickle.load(fh)
 
-    print(f"{iteration}/{total_iters} " f"({iteration/total_iters:.2%}) - {pkl_path}")
+    print(f"{iteration}/{total_iters} ({iteration/total_iters:.2%}) - {pkl_path}")
     t0 = time.perf_counter()
 
+    # ---------------------------------------------------------------------
+    # Flatten data and build DataFrame
     flat: list[dict[str, HPValue]] = []
     for params, acc in data:
         rec = params.copy()
@@ -74,12 +90,7 @@ def run_iteration(iteration: int, pkl_path: Path) -> None:
             ("encoder", ohe),
         ]
     )
-
-    num_pipe: Pipeline = Pipeline(
-        [
-            ("imputer", SimpleImputer(strategy="median")),
-        ]
-    )
+    num_pipe: Pipeline = Pipeline([("imputer", SimpleImputer(strategy="median"))])
 
     preproc = ColumnTransformer(
         transformers=[
@@ -130,42 +141,72 @@ def run_iteration(iteration: int, pkl_path: Path) -> None:
     sorted_feats = imp_feature.mean(axis=0).sort_values(ascending=False).index.tolist()
     imp_feature = imp_feature[sorted_feats]
 
-    fig, ax = plt.subplots(figsize=(20, 10))
+    # ------------------------------------------------------------------
+    # Prepare labels with the specified prefix removed
+    display_feats = [feat.removeprefix(PREFIX_TO_REMOVE) for feat in sorted_feats]
 
-    ax.boxplot(
-        [imp_feature[col].values for col in sorted_feats],
-        vert=False,
-        tick_labels=sorted_feats,
-        patch_artist=True,
-        boxprops={"facecolor": "white", "edgecolor": "black"},
-        medianprops={"color": "black"},
-        whiskerprops={"color": "black"},
-        capprops={"color": "black"},
-        flierprops={
-            "marker": "o",
-            "markerfacecolor": "none",
-            "markeredgecolor": "black",
-        },
-    )
+    if not out_png.exists():
+        fig, ax = plt.subplots(figsize=(20, 10))
+        ax.boxplot(
+            [imp_feature[col].values for col in sorted_feats],
+            vert=False,
+            tick_labels=display_feats,
+            patch_artist=True,
+            boxprops={"facecolor": "white", "edgecolor": "black"},
+            medianprops={"color": "black"},
+            whiskerprops={"color": "black"},
+            capprops={"color": "black"},
+            flierprops={
+                "marker": "o",
+                "markerfacecolor": "none",
+                "markeredgecolor": "black",
+            },
+        )
+        ax.set_xlabel("Importance")
+        ax.set_title(f"Importance Boxplot {pkl_path.stem}")
+        plt.tight_layout()
+        plt.savefig(out_png, dpi=300)
+        plt.close(fig)
+        print(f"Wrote {out_png.relative_to(script_dir.parent)}")
 
-    ax.set_xlabel("Importance")
-    ax.set_title(f"Importance Boxplot {pkl_path.stem}")
-    plt.tight_layout()
+    if len(sorted_feats) > 8 and not out_png_small.exists():
+        top8 = sorted_feats[:8]
+        display_top8 = [feat.removeprefix(PREFIX_TO_REMOVE) for feat in top8]
 
-    plt.savefig(out_png, dpi=300)
-    plt.close(fig)
+        fig_s, ax_s = plt.subplots(figsize=(12, 6))
+        ax_s.boxplot(
+            [imp_feature[col].values for col in top8],
+            vert=False,
+            tick_labels=display_top8,
+            patch_artist=True,
+            boxprops={"facecolor": "white", "edgecolor": "black"},
+            medianprops={"color": "black"},
+            whiskerprops={"color": "black"},
+            capprops={"color": "black"},
+            flierprops={
+                "marker": "o",
+                "markerfacecolor": "none",
+                "markeredgecolor": "black",
+            },
+        )
+        ax_s.set_xlabel("Importance")
+        ax_s.set_title(f"Importance Boxplot (Top-8) {pkl_path.stem}")
+        plt.tight_layout()
+        plt.savefig(out_png_small, dpi=300)
+        plt.close(fig_s)
+        print(f"Wrote {out_png_small.relative_to(script_dir.parent)}")
 
     t1 = time.perf_counter()
-    print(f"Wrote {out_png.relative_to(script_dir.parent)}, " f"took {t1 - t0:.2f} s.")
+    print(f"Finished, took {t1 - t0:.2f} s.")
 
 
 def main() -> None:
-    """Iterates through all the files in the current directory."""
+    """Iterate through all *.pkl files in the working directory."""
     for iteration, pkl_path in enumerate(pkl_paths, start=1):
         try:
             run_iteration(iteration, pkl_path)
-        except Exception as e:  # type: ignore
-            print(f"Got excepction on iteration {iteration} - {pkl_path}: {e}")
+        except Exception as e:  # noqa: BLE001
+            print(f"Exception on iteration {iteration} - {pkl_path}: {e}")
 
 
 if __name__ == "__main__":
