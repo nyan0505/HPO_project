@@ -9,9 +9,8 @@ from typing import TYPE_CHECKING, TypeAlias, cast
 
 import matplotlib.pyplot as plt
 import numpy as np
+from common import DONT_SUPPORT_GENERIC_CS, ConfigDict, HPValue, get_param_by_name
 from hpo_algorithm import HPOAlgorithm
-
-HPValue: TypeAlias = int | float | str
 
 if TYPE_CHECKING:  # using type hinting stubs
     from .ConfigSpace import Configuration, ConfigurationSpace
@@ -38,15 +37,6 @@ else:
         UniformFloatHyperparameter,
         UniformIntegerHyperparameter,
     )
-
-
-def ConfigurationSpace_get(cs: ConfigurationSpace, param_name: str) -> Hyperparameter:
-    param = cs.get(param_name)
-    if param is None:
-        raise ValueError(
-            f"Parameter {param_name} is not part of the ConfigurationSpace."
-        )
-    return cast(Hyperparameter, param)
 
 
 def sample_parameter_grid(param: Hyperparameter, num_samples: int = 5) -> list[HPValue]:
@@ -97,15 +87,25 @@ class GridSearch(HPOAlgorithm):
     ):
         self.configspace = configspace
         self.fidelity_param = fidelity_param
+        if fidelity_param == "trainsize":
+            self.fidelity_value = 0.5
+        elif fidelity_param == "epoch":
+            self.fidelity_value = 89 // 2
+        else:
+            raise NotImplementedError(DONT_SUPPORT_GENERIC_CS)
         self.fidelity_max = float(self.configspace[self.fidelity_param].upper)
         self.metric = metric
         self.max_param_grid_steps = max_param_grid_steps
 
-        self.configs = []
+        self.configs: list[ConfigDict] = []
         self.current_config_idx = 0  # which config idx we will return on next ask call
         self.generate_grid()
 
     def generate_grid(self) -> None:
+        """
+        Generates the internal grid representation for optimisation, only rbv2 and nb310
+        are supported.
+        """
         if self.fidelity_param == "trainsize":
             self._generate_grid_rbv2()
         elif self.fidelity_param == "epoch":
@@ -114,18 +114,16 @@ class GridSearch(HPOAlgorithm):
             self._generate_grid_generic()
 
     def _generate_grid_generic(self) -> None:
-        raise NotImplementedError(
-            "Here we would support general params for gridsearch, but it's out of scope for assignment."
-        )
+        raise NotImplementedError(DONT_SUPPORT_GENERIC_CS)
 
     def _generate_grid_nb301(self) -> None:
         pass
 
     def _generate_grid_rbv2(self) -> None:
+        # These parameters will be set to their default value so they will not be varied
+        # accross the grid sampling.
         fixed_params = [
-            "booster",
             "task_id",
-            "trainsize",
             "repl",
             "subsample",
             "nrounds",
@@ -136,12 +134,14 @@ class GridSearch(HPOAlgorithm):
             "rate_drop",
             "colsample_bylevel",
         ]
+        # Because booster is the only condition parent we can build a type of ensemble by varying
+        # its values and then combining all of those.
         for booster_val in ["gblinear", "gbtree", "dart"]:
             hps: dict[str, HPValue | list[HPValue]] = {"booster": booster_val}
             for param_name in self.configspace.get_all_unconditional_hyperparameters():
-                if param_name == "booster":
+                if param_name in ["booster", "trainsize"]:
                     continue
-                param = ConfigurationSpace_get(self.configspace, param_name=param_name)
+                param = get_param_by_name(self.configspace, param_name=param_name)
                 if param_name in fixed_params:
                     hps[param_name] = param.default_value
                 else:
@@ -149,7 +149,7 @@ class GridSearch(HPOAlgorithm):
                         param, self.max_param_grid_steps
                     )
             for param_name in self.configspace.get_all_conditional_hyperparameters():
-                param = ConfigurationSpace_get(self.configspace, param_name=param_name)
+                param = get_param_by_name(self.configspace, param_name=param_name)
                 if all(
                     cond.evaluate(hps)
                     for cond in self.configspace.get_parent_conditions_of(param)
@@ -160,15 +160,15 @@ class GridSearch(HPOAlgorithm):
                         hps[param_name] = sample_parameter_grid(
                             param, self.max_param_grid_steps
                         )
-            # Running with half fidelity to be able to cover sufficient number of cases
-            hps["trainsize"] = 0.5
 
-            # Turn single values into iterable singletons
+            hps["trainsize"] = self.fidelity_value
+
+            # Turn single values into iterable singletons by wrapping them into a list
             for k, v in hps.items():
                 if not isinstance(v, list):
                     hps[k] = [v]
 
-            # Turns the dict of lists into a list of dicts with HPValue values instead of lists
+            # Turns the dict of lists a list of ConfigDict objects
             for config_vals in itertools.product(*hps.values()):
                 self.configs.append(dict(zip(hps.keys(), config_vals)))
             print(f"Size of configs is {len(self.configs)}")
@@ -176,11 +176,11 @@ class GridSearch(HPOAlgorithm):
     def ask(self) -> tuple[dict | None, float | None]:
         if len(self.configs) > self.current_config_idx:
             retval = self.configs[self.current_config_idx]
-            self.current_config_idx += 1
-            return retval, retval["trainsize"]
+            return retval, retval["trainsize"] / self.fidelity_max
         return None, None
 
     def tell(self, *args, **kwargs) -> None:
         """
-        Grid search has no internal state so this doesn't do anything.
+        The previous "ask" return value was processed so we increment the index
         """
+        self.current_config_idx += 1
