@@ -84,9 +84,12 @@ class GridSearch(HPOAlgorithm):
         fidelity_param: str,
         metric: str,
         max_param_grid_steps: int = 4,
+        budget: float = 1000.0,
     ):
         self.configspace = configspace
         self.fidelity_param = fidelity_param
+        # We only evaluate the samples as 50% fidelity due to the larger number of parameters
+        # and the relatively small budget.
         if fidelity_param == "trainsize":
             self.fidelity_value = 0.5
         elif fidelity_param == "epoch":
@@ -96,6 +99,8 @@ class GridSearch(HPOAlgorithm):
         self.fidelity_max = float(self.configspace[self.fidelity_param].upper)
         self.metric = metric
         self.max_param_grid_steps = max_param_grid_steps
+
+        self.budget = budget
 
         self.configs: list[ConfigDict] = []
         self.current_config_idx = 0  # which config idx we will return on next ask call
@@ -117,7 +122,67 @@ class GridSearch(HPOAlgorithm):
         raise NotImplementedError(DONT_SUPPORT_GENERIC_CS)
 
     def _generate_grid_nb301(self) -> None:
-        pass
+        budget_per_cfg = self.fidelity_value / self.fidelity_max
+        max_cfgs = max(1, int(self.budget / budget_per_cfg))
+
+        uncond = [
+            n
+            for n in self.configspace.get_all_unconditional_hyperparameters()
+            if n != self.fidelity_param
+        ]
+
+        per_dim = max(
+            1, min(self.max_param_grid_steps, int(max_cfgs ** (1 / len(uncond))))
+        )
+
+        uncond_choices = {
+            name: sample_parameter_grid(
+                get_param_by_name(self.configspace, name), per_dim
+            )
+            for name in uncond
+        }
+        cond = self.configspace.get_all_conditional_hyperparameters()
+        cond_choices = {
+            name: sample_parameter_grid(
+                get_param_by_name(self.configspace, name), self.max_param_grid_steps
+            )
+            for name in cond
+        }
+
+        self.configs = []
+        for unvals in itertools.product(*(uncond_choices[n] for n in uncond)):
+            base = dict(zip(uncond, unvals))
+
+            active = [
+                name
+                for name in cond
+                if all(
+                    c.evaluate(base)
+                    for c in self.configspace.get_parent_conditions_of(
+                        get_param_by_name(self.configspace, name)
+                    )
+                )
+            ]
+            if active:
+                for cvals in itertools.product(*(cond_choices[n] for n in active)):
+                    cfg = base.copy()
+                    cfg.update(zip(active, cvals))
+                    cfg[self.fidelity_param] = self.fidelity_value
+                    self.configs.append(cfg)
+                    if len(self.configs) >= max_cfgs:
+                        break
+            else:
+                cfg = base.copy()
+                cfg[self.fidelity_param] = self.fidelity_value
+                self.configs.append(cfg)
+
+            if len(self.configs) >= max_cfgs:
+                break
+
+        print(
+            f"Generated {len(self.configs)} deterministic nb301 configs "
+            f"(budget each={budget_per_cfg:.3f}, total={(len(self.configs)*budget_per_cfg):.1f}≤{self.budget})"
+        )
 
     def _generate_grid_rbv2(self) -> None:
         # These parameters will be set to their default value so they will not be varied
@@ -176,7 +241,7 @@ class GridSearch(HPOAlgorithm):
     def ask(self) -> tuple[dict | None, float | None]:
         if len(self.configs) > self.current_config_idx:
             retval = self.configs[self.current_config_idx]
-            return retval, retval["trainsize"] / self.fidelity_max
+            return retval, retval[self.fidelity_param] / self.fidelity_max
         return None, None
 
     def tell(self, *args, **kwargs) -> None:

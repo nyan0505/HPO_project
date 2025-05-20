@@ -82,7 +82,7 @@ def main() -> None:
     optimiser_classes = [
         RandomSearch,
         # BayesianOptimisation,
-        # GridSearch,
+        GridSearch,
         # SuccessiveHalving
     ]
 
