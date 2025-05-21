@@ -83,9 +83,9 @@ def main() -> None:
 
     optimiser_classes = [
         RandomSearch,
-        # BayesianOptimisation,
+        BayesianOptimisation,
         GridSearch,
-        # SuccessiveHalving
+        SuccessiveHalving,
     ]
 
     for scenario, instance, fidelity_param, metric in [
@@ -93,6 +93,7 @@ def main() -> None:
         ("rbv2_xgboost", "16", "trainsize", "acc"),
     ]:
         for optimiser_class in optimiser_classes:
+            # Run the non-determinsitic optimisers 5 times for reproducibility.
             for run_id in range(5):
                 print(
                     f"Executing {run_id+1}. run for {optimiser_class.__name__} on {scenario} {instance} with {fidelity_param}"

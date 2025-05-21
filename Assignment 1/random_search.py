@@ -3,41 +3,31 @@
 from typing import TYPE_CHECKING, TypeAlias, cast
 
 import numpy as np
-from numpy.random._generator import Generator as RNG  # type: ignore
-
-if TYPE_CHECKING:  # using type hinting stubs
-    from .ConfigSpace import Configuration, ConfigurationSpace
-    from .ConfigSpace.conditions import AbstractCondition, EqualsCondition, InCondition
-    from .ConfigSpace.configuration_space import (
-        Configuration,
-        ConfigurationSpace,
-    )
-    from .ConfigSpace.hyperparameters import (
-        CategoricalHyperparameter,
-        Constant,
-        Hyperparameter,
-        UniformFloatHyperparameter,
-        UniformIntegerHyperparameter,
-    )
-else:
-    from ConfigSpace import Configuration, ConfigurationSpace
-    from ConfigSpace.conditions import AbstractCondition, EqualsCondition, InCondition
-    from ConfigSpace.configuration_space import Configuration, ConfigurationSpace
-    from ConfigSpace.hyperparameters import (
-        CategoricalHyperparameter,
-        Constant,
-        Hyperparameter,
-        UniformFloatHyperparameter,
-        UniformIntegerHyperparameter,
-    )
-
 from common import DONT_SUPPORT_GENERIC_CS, HPValue, get_param_by_name
+from ConfigSpace import Configuration, ConfigurationSpace
+from ConfigSpace.conditions import AbstractCondition, EqualsCondition, InCondition
+from ConfigSpace.configuration_space import Configuration, ConfigurationSpace
+from ConfigSpace.hyperparameters import (
+    CategoricalHyperparameter,
+    Constant,
+    Hyperparameter,
+    UniformFloatHyperparameter,
+    UniformIntegerHyperparameter,
+)
 from hpo_algorithm import HPOAlgorithm
+from numpy.random._generator import Generator as RNG  # type: ignore
 
 
 def _sample_parameter_random_uniform_float(
     param: Hyperparameter, num_samples: int, rng: RNG
 ) -> float | list[float]:
+    """
+    Helper function that samples a uniform integer, either as uniform log or normal uniform.
+
+    Either returns a single float if num_samples is 1 or a list of floats of length num_samples.
+
+    Have to pass a numpy.Generator for the random generation to assure reproducibility.
+    """
     if param.log:
         log_samples = rng.uniform(
             np.log(param.lower), np.log(param.upper), size=num_samples
@@ -54,6 +44,13 @@ def _sample_parameter_random_uniform_float(
 def _sample_parameter_random_uniform_int(
     param: Hyperparameter, num_samples: int, rng: RNG
 ) -> int | list[int]:
+    """
+    Helper function that samples a uniform integer, either as uniform log or normal uniform.
+
+    Either returns a single integer if num_samples is 1 or a list of ints of length num_samples.
+
+    Have to pass a numpy.Generator for the random generation to assure reproducibility.
+    """
     if param.log:
         log_samples = rng.uniform(
             np.log(param.lower), np.log(param.upper), size=num_samples
@@ -135,7 +132,8 @@ def sample_configspace_random(
 
 class RandomSearch(HPOAlgorithm):
     """
-    Randomly sample the Configuration space.
+    This optimiser randomly samples the configuration space to generate configurations.
+    We fix the fidelity to be 50% of the maximal fidelity.
     """
 
     def __init__(
@@ -155,6 +153,18 @@ class RandomSearch(HPOAlgorithm):
         self._rng = None
 
     def ask(self) -> tuple[dict, float]:
+        """
+        Returns a configuration and the budget for that configuration (given as the fidelity
+        of the configuration divided by the maximal fidelity).
+
+        The sampling first samples all unconditional parameters and then iterates through the
+        conditional parameters, checking if the unconditional parameters satisfy the conditions.
+
+        Because this is only designed for the two provided datasets we rely on the assumption
+        that the DAG is only one level deep in the sense that all conditional parameters
+        only depend on the unconditional parameters and not on other conditional parameters.
+        This is the reason why that iterative approach works.
+        """
         if self._rng is None:
             self._rng = np.random.default_rng(self.seed)
         config_dict = sample_configspace_random(self.configspace, random_=self._rng)
@@ -162,7 +172,7 @@ class RandomSearch(HPOAlgorithm):
         config_dict[self.fidelity_param] = self.fidelity_max
         return config_dict, config_dict[self.fidelity_param] / self.fidelity_max
 
-    def tell(self, config, result, budget) -> None:
+    def tell(self, *args, **kwargs) -> None:
         """
-        Random search has no internal state so this doesn't do anything
+        Random search has no internal state so this doesn't do anything.
         """

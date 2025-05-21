@@ -1,7 +1,5 @@
 """grid_search.py"""
 
-from __future__ import annotations
-
 import itertools
 import math
 import random
@@ -10,36 +8,29 @@ from typing import TYPE_CHECKING, TypeAlias, cast
 import matplotlib.pyplot as plt
 import numpy as np
 from common import DONT_SUPPORT_GENERIC_CS, ConfigDict, HPValue, get_param_by_name
+from ConfigSpace import Configuration, ConfigurationSpace
+from ConfigSpace.conditions import AbstractCondition, EqualsCondition, InCondition
+from ConfigSpace.configuration_space import Configuration, ConfigurationSpace
+from ConfigSpace.hyperparameters import (
+    CategoricalHyperparameter,
+    Constant,
+    Hyperparameter,
+    UniformFloatHyperparameter,
+    UniformIntegerHyperparameter,
+)
 from hpo_algorithm import HPOAlgorithm
-
-if TYPE_CHECKING:  # using type hinting stubs
-    from .ConfigSpace import Configuration, ConfigurationSpace
-    from .ConfigSpace.conditions import AbstractCondition, EqualsCondition, InCondition
-    from .ConfigSpace.configuration_space import (
-        Configuration,
-        ConfigurationSpace,
-    )
-    from .ConfigSpace.hyperparameters import (
-        CategoricalHyperparameter,
-        Constant,
-        Hyperparameter,
-        UniformFloatHyperparameter,
-        UniformIntegerHyperparameter,
-    )
-else:
-    from ConfigSpace import Configuration, ConfigurationSpace
-    from ConfigSpace.conditions import AbstractCondition, EqualsCondition, InCondition
-    from ConfigSpace.configuration_space import Configuration, ConfigurationSpace
-    from ConfigSpace.hyperparameters import (
-        CategoricalHyperparameter,
-        Constant,
-        Hyperparameter,
-        UniformFloatHyperparameter,
-        UniformIntegerHyperparameter,
-    )
 
 
 def sample_parameter_grid(param: Hyperparameter, num_samples: int = 5) -> list[HPValue]:
+    """
+    Helper method that samples the parameter in a grad. Returns a list.
+
+    For (log) uniform float we always get a list of num_samples elements.
+
+    For (log) uniform integer and categorical values we either get num_samples elements in the
+    returned list or if the maximal number of distinct values is less than num_samples
+    then we return a list will all possible values.
+    """
     if num_samples < 1:
         raise ValueError("num_samples must be ≥ 1")
 
@@ -76,6 +67,10 @@ class GridSearch(HPOAlgorithm):
     """
     Systematically sample the Configuration space as a grid. Applies subsampling
     if there are a large number of categorical variables.
+
+    The grid is generated deterministically at class creation, only the two
+    provided datasets are supported. When invoking ask the next element of the
+    grid is provided, when tell is invoked the current grid index gets incremented.
     """
 
     def __init__(
@@ -108,8 +103,8 @@ class GridSearch(HPOAlgorithm):
 
     def generate_grid(self) -> None:
         """
-        Generates the internal grid representation for optimisation, only rbv2 and nb310
-        are supported.
+        Generates the internal grid representation for optimisation, we explicitly decide on a
+        subsampling schema and only support the two provided datasets.
         """
         if self.fidelity_param == "trainsize":
             self._generate_grid_rbv2()
@@ -119,74 +114,104 @@ class GridSearch(HPOAlgorithm):
             self._generate_grid_generic()
 
     def _generate_grid_generic(self) -> None:
+        """We do not support any datasets except for the provided two."""
         raise NotImplementedError(DONT_SUPPORT_GENERIC_CS)
 
     def _generate_grid_nb301(self) -> None:
-        budget_per_cfg = self.fidelity_value / self.fidelity_max
-        max_cfgs = max(1, int(self.budget / budget_per_cfg))
+        """
+        Generates the grid for the rbv2 dataset.
 
-        uncond = [
-            n
-            for n in self.configspace.get_all_unconditional_hyperparameters()
-            if n != self.fidelity_param
+        This grid is deterministically creates by first sampling unconditionals
+        and then building up all the combinations from the satisfied conditionals.
+        """
+        # How much budget we have per configuration
+        budget_per_config = self.fidelity_value / self.fidelity_max
+        # How many configs we can generate with our budget
+        config_target = max(1, int(self.budget / budget_per_config))
+
+        # All unconditional params except for the fidelity param
+        unconditionals = [
+            param_name
+            for param_name in self.configspace.get_all_unconditional_hyperparameters()
+            if param_name != "epoch"
         ]
 
-        per_dim = max(
-            1, min(self.max_param_grid_steps, int(max_cfgs ** (1 / len(uncond))))
-        )
+        # Compute how many samples per unconditional param we can take
+        potential_steps = int(config_target ** (1 / len(unconditionals)))
+        steps_target = min(self.max_param_grid_steps, potential_steps)
+        samples_per_dimension = max(1, steps_target)
 
-        uncond_choices = {
+        # Generate a dict of lists containing the unconditional parameter choices
+        unconditional_choices: dict[str, list[HPValue]] = {
             name: sample_parameter_grid(
-                get_param_by_name(self.configspace, name), per_dim
+                get_param_by_name(self.configspace, name), samples_per_dimension
             )
-            for name in uncond
+            for name in unconditionals
         }
-        cond = self.configspace.get_all_conditional_hyperparameters()
-        cond_choices = {
-            name: sample_parameter_grid(
-                get_param_by_name(self.configspace, name), self.max_param_grid_steps
+
+        # Generate a dict of lists containing the potential conditional parameter choices
+        conditionals = self.configspace.get_all_conditional_hyperparameters()
+        conditional_choices = {
+            param_name: sample_parameter_grid(
+                get_param_by_name(self.configspace, param_name),
+                self.max_param_grid_steps,
             )
-            for name in cond
+            for param_name in conditionals
         }
 
         self.configs = []
-        for unvals in itertools.product(*(uncond_choices[n] for n in uncond)):
-            base = dict(zip(uncond, unvals))
 
-            active = [
-                name
-                for name in cond
+        # Generates a Cartesian product over the conditional choices
+        for unconditonal_value in itertools.product(
+            *(unconditional_choices[n] for n in unconditionals)
+        ):
+            # For a particular choice of unconditionals we build out all possible conditionals
+            unconditional_dict = dict(zip(unconditionals, unconditonal_value))
+
+            # Get a list of conditional parameters for which the unconditionals satisfy all
+            # conditions.
+            active_conditionals = []
+            for param_name in conditionals:
+                param = get_param_by_name(self.configspace, param_name)
+                # Check all parent conditions
                 if all(
-                    c.evaluate(base)
-                    for c in self.configspace.get_parent_conditions_of(
-                        get_param_by_name(self.configspace, name)
-                    )
-                )
-            ]
-            if active:
-                for cvals in itertools.product(*(cond_choices[n] for n in active)):
-                    cfg = base.copy()
-                    cfg.update(zip(active, cvals))
+                    cond.evaluate(unconditional_dict)
+                    for cond in self.configspace.get_parent_conditions_of(param)
+                ):
+                    # The unconditional params satisfy all conditions so we add this parameter
+                    active_conditionals.append(param_name)
+
+            if len(active_conditionals) > 0:
+                # Generate all possible valid conditionals for the configuration
+                for condition_values in itertools.product(
+                    *(conditional_choices[n] for n in active_conditionals)
+                ):
+                    # Build conditional choices on top of the current unconditional choice
+                    cfg = unconditional_dict.copy()
+                    cfg.update(zip(active_conditionals, condition_values))
                     cfg[self.fidelity_param] = self.fidelity_value
+
+                    # Put this whole config into the generated grid
                     self.configs.append(cfg)
-                    if len(self.configs) >= max_cfgs:
+                    # Stop the generating if we have enough configs
+                    if len(self.configs) >= config_target:
                         break
             else:
-                cfg = base.copy()
+                # We don't have any active conditional parameters.
+                cfg = unconditional_dict.copy()
                 cfg[self.fidelity_param] = self.fidelity_value
                 self.configs.append(cfg)
 
-            if len(self.configs) >= max_cfgs:
+            if len(self.configs) >= config_target:
                 break
 
-        print(
-            f"Generated {len(self.configs)} deterministic nb301 configs "
-            f"(budget each={budget_per_cfg:.3f}, total={(len(self.configs)*budget_per_cfg):.1f}≤{self.budget})"
-        )
+        print(f"Size of configs is {len(self.configs)}")
 
     def _generate_grid_rbv2(self) -> None:
+        """Generates the grid for the rbv2 dataset."""
         # These parameters will be set to their default value so they will not be varied
-        # accross the grid sampling.
+        # accross the grid sampling. This is done to reduce the effect of the curse of
+        # dimensionality.
         fixed_params = [
             "task_id",
             "repl",
@@ -202,7 +227,9 @@ class GridSearch(HPOAlgorithm):
         # Because booster is the only condition parent we can build a type of ensemble by varying
         # its values and then combining all of those.
         for booster_val in ["gblinear", "gbtree", "dart"]:
+            # Fix the particulr booster value
             hps: dict[str, HPValue | list[HPValue]] = {"booster": booster_val}
+            # Build out the unconditional parameters
             for param_name in self.configspace.get_all_unconditional_hyperparameters():
                 if param_name in ["booster", "trainsize"]:
                     continue
@@ -213,6 +240,7 @@ class GridSearch(HPOAlgorithm):
                     hps[param_name] = sample_parameter_grid(
                         param, self.max_param_grid_steps
                     )
+            # Check which of the conditional parameters are satisfied
             for param_name in self.configspace.get_all_conditional_hyperparameters():
                 param = get_param_by_name(self.configspace, param_name=param_name)
                 if all(
@@ -239,6 +267,10 @@ class GridSearch(HPOAlgorithm):
             print(f"Size of configs is {len(self.configs)}")
 
     def ask(self) -> tuple[dict | None, float | None]:
+        """
+        Returns the next configuration in the predefined grid if the grid is not done, otherwise
+        it just returns None, None.
+        """
         if len(self.configs) > self.current_config_idx:
             retval = self.configs[self.current_config_idx]
             return retval, retval[self.fidelity_param] / self.fidelity_max
@@ -246,6 +278,6 @@ class GridSearch(HPOAlgorithm):
 
     def tell(self, *args, **kwargs) -> None:
         """
-        The previous "ask" return value was processed so we increment the index
+        The previous "ask" return value was processed so we increment the grid index.
         """
         self.current_config_idx += 1

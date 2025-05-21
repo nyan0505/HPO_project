@@ -17,31 +17,16 @@ ConfigDict: TypeAlias = dict[str, HPValue]
 DONT_SUPPORT_GENERIC_CS = "Here we would support general configspaces for gridsearch, but it's out of scope for the assignment."
 
 
-if TYPE_CHECKING:  # using type hinting stubs
-    from .ConfigSpace import Configuration, ConfigurationSpace
-    from .ConfigSpace.conditions import AbstractCondition, EqualsCondition, InCondition
-    from .ConfigSpace.configuration_space import (
-        Configuration,
-        ConfigurationSpace,
-    )
-    from .ConfigSpace.hyperparameters import (
-        CategoricalHyperparameter,
-        Constant,
-        Hyperparameter,
-        UniformFloatHyperparameter,
-        UniformIntegerHyperparameter,
-    )
-else:
-    from ConfigSpace import Configuration, ConfigurationSpace
-    from ConfigSpace.conditions import AbstractCondition, EqualsCondition, InCondition
-    from ConfigSpace.configuration_space import Configuration, ConfigurationSpace
-    from ConfigSpace.hyperparameters import (
-        CategoricalHyperparameter,
-        Constant,
-        Hyperparameter,
-        UniformFloatHyperparameter,
-        UniformIntegerHyperparameter,
-    )
+from ConfigSpace import Configuration, ConfigurationSpace
+from ConfigSpace.conditions import AbstractCondition, EqualsCondition, InCondition
+from ConfigSpace.configuration_space import Configuration, ConfigurationSpace
+from ConfigSpace.hyperparameters import (
+    CategoricalHyperparameter,
+    Constant,
+    Hyperparameter,
+    UniformFloatHyperparameter,
+    UniformIntegerHyperparameter,
+)
 
 
 def get_param_by_name(cs: ConfigurationSpace, param_name: str) -> Hyperparameter:
