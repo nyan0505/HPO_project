@@ -47,7 +47,7 @@ def run(
 
         config, budget = optimiser.ask()
         if num % 25 == 0:
-            print(f"\t{num:4}: {cur_budget:4} / {total_budget}")
+            print(f"\t{num:4}: {cur_budget:.1f} / {total_budget:.1f}")
         # Evaluate the configuration on the benchmark
         # budget is fidelity_param
         # result is a value of metric
