@@ -146,7 +146,7 @@ def run_iteration(iteration: int, pkl_path: Path) -> None:
     display_feats = [feat.removeprefix(PREFIX_TO_REMOVE) for feat in sorted_feats]
 
     if not out_png.exists():
-        fig, ax = plt.subplots(figsize=(20, 10))
+        fig, ax = plt.subplots(figsize=(16, 8))
         ax.boxplot(
             [imp_feature[col].values for col in sorted_feats],
             vert=False,
@@ -173,7 +173,7 @@ def run_iteration(iteration: int, pkl_path: Path) -> None:
         top8 = sorted_feats[:8]
         display_top8 = [feat.removeprefix(PREFIX_TO_REMOVE) for feat in top8]
 
-        fig_s, ax_s = plt.subplots(figsize=(12, 6))
+        fig_s, ax_s = plt.subplots(figsize=(16, 8))
         ax_s.boxplot(
             [imp_feature[col].values for col in top8],
             vert=False,
