@@ -99,7 +99,8 @@ def build_lean_configspace():
 def evaluate(config, df):
     from sklearn.preprocessing import LabelEncoder, StandardScaler
     from sklearn.model_selection import train_test_split
-    from sklearn.metrics import accuracy_score, log_loss
+    from sklearn.metrics import accuracy_score
+    import time
 
     learner = config["learner"]
 
@@ -126,14 +127,13 @@ def evaluate(config, df):
     # 모델 생성
     if learner == "svm":
         model = SVC(
-            C = config['C_svm'],
-            kernel = config["kernel"],
-            gamma = config["gamma"],
-            degree = config["degree"],
-            coef0 = config["coef0"],
+            C=config['C_svm'],
+            kernel=config["kernel"],
+            gamma=config["gamma"],
+            degree=config["degree"],
+            coef0=config["coef0"],
             probability=True
         )
-    
 
     elif learner == "xgboost":
         model = XGBClassifier(
@@ -169,18 +169,19 @@ def evaluate(config, df):
     else:
         raise ValueError(f"Unknown learner: {learner}")
 
-    # 학습 및 예측
+    # 학습 시간 측정 시작
+    start_time = time.perf_counter()
     model.fit(X_train, y_train)
-    y_pred = model.predict(X_test)
-    y_proba = model.predict_proba(X_test)
+    end_time = time.perf_counter()
 
-    # 결과 계산
+    # 예측 및 정확도 계산
+    y_pred = model.predict(X_test)
     acc = accuracy_score(y_test, y_pred)
-    loss = log_loss(y_test, y_proba)
+    runtime = end_time - start_time  # seconds
 
     return {
         "accuracy": acc,
-        "log_loss": loss
+        "runtime": runtime
     }
 
 
