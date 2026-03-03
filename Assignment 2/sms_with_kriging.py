@@ -1,129 +1,257 @@
-import pandas as pd
-import numpy as np
-import openturns as ot
 import math
 import os
-from util import (
-    _config_to_vector, _clip_vector, _evaluate_config, _evaluate_vector,
-    _create_child_vector, _approximate_delta_s, _reduce_population
+from typing import Literal
+
+import numpy as np
+import openturns as ot
+import pandas as pd
+
+from sms_emoa import (
+    Individual,
+    _clip_vector_to_cs,
+    _config_to_vector,
+    _evaluate_individual,
+    _fast_non_dominated_sort,
+    _hypervolume_2d,
+    _least_hv_contributor,
+    _polynomial_mutation,
+    _reduce_one,
 )
 
+Criterion = Literal["mean", "lb"]
 
-# Build a Kriging surrogate model from training data (X, Y)
-def build_kriging_model(X_train, Y_train):
+
+def _build_kriging_model(X_train: list[list[float]], y_train: list[float]):
     dimension = len(X_train[0])
     X = ot.Sample([ot.Point(x) for x in X_train])
-    Y = ot.Sample([ot.Point([y]) for y in Y_train])
+    Y = ot.Sample([ot.Point([y]) for y in y_train])
 
-    # Use constant basis function and squared exponential kernel
     basis = ot.ConstantBasisFactory(dimension).build()
-    covarianceModel = ot.SquaredExponential([0.1]*dimension, [1.0])
+    covariance_model = ot.SquaredExponential([0.1] * dimension, [1.0])
 
-    algo = ot.KrigingAlgorithm(X, Y, covarianceModel, basis)
-    algo.run()
-
-    return algo.getResult()
-
-
-# Run a single SMS-EMOA iteration using Kriging surrogate models
-def run_sms_emoa_with_kriging(df: pd.DataFrame, cs, pop_size: int, n_gen: int,
-                               target_name: str, criterion: str = "kriging_mean",
-                               lambda_: int = 30, omega: float = 1.96) -> pd.DataFrame:
-    results = []
-    X_train, Y_train = [], []
-
-    # Step 1: Initialize population with random configurations
-    for _ in range(pop_size):
-        config = cs.sample_configuration()
-        config_dict = config.get_dictionary()
-        vec = _clip_vector(_config_to_vector(config_dict, cs), cs)
-        result = _evaluate_config(config, df, target_name)
-        acc, runtime = result["accuracy"], result["runtime"]
-        results.append({"config": config_dict, "accuracy": acc, "runtime": runtime})
-        X_train.append(vec.tolist())
-        Y_train.append([acc, runtime])
-
-    # Step 2: Build initial Kriging models for accuracy and runtime
-    acc_model = build_kriging_model(X_train, [y[0] for y in Y_train])
-    time_model = build_kriging_model(X_train, [y[1] for y in Y_train])
-
-    # Step 3: Evolutionary loop
-    for gen in range(n_gen):
-        # Select a parent configuration randomly
-        parent = np.random.choice(results)
-
-        # Generate lambda_ candidate child vectors
-        candidates = [_clip_vector(_create_child_vector([parent], cs), cs) for _ in range(lambda_)]
-        current_front = [[-r["accuracy"], r["runtime"]] for r in results]
-
-        best_score, best_vector = -np.inf, None
-
-        # Evaluate each candidate using surrogate model
-        for x_vec in candidates:
-            x_point = ot.Point(x_vec)
-
-            # Predict accuracy and runtime
-            y_pred_acc = acc_model.getMetaModel()(x_point)[0]
-            y_pred_time = time_model.getMetaModel()(x_point)[0]
-
-            # Estimate prediction variance
-            acc_var = acc_model.getConditionalCovariance(x_point)[0, 0]
-            time_var = time_model.getConditionalCovariance(x_point)[0, 0]
-
-            # Choose surrogate-based infill criterion
-            if criterion == "kriging_mean":
-                surrogate_point = [-y_pred_acc, y_pred_time]
-            elif criterion == "kriging_lb":
-                lb_acc = y_pred_acc - omega * math.sqrt(max(acc_var, 0.0))
-                lb_time = y_pred_time - omega * math.sqrt(max(time_var, 0.0))
-                surrogate_point = [-lb_acc, lb_time]
-
-            # Compute hypervolume contribution (delta s)
-            delta_s_dict = _approximate_delta_s(current_front + [surrogate_point])
-            delta_s = delta_s_dict.get(len(current_front), 0.0)
-
-            # Select candidate with highest contribution
-            if delta_s > best_score:
-                best_score = delta_s
-                best_vector = x_vec
-
-        # Evaluate the selected candidate using the true objective
-        acc, runtime, config_dict = _evaluate_vector(best_vector, cs, df, target_name)
-        results.append({"config": config_dict, "accuracy": acc, "runtime": runtime})
-        X_train.append(best_vector)
-        Y_train.append([acc, runtime])
-
-        # Re-train Kriging models with updated data
-        acc_model = build_kriging_model(X_train, [y[0] for y in Y_train])
-        time_model = build_kriging_model(X_train, [y[1] for y in Y_train])
-
-        # Reduce the population using hypervolume contribution
-        values_dict = {
-            str(i): {"config": r["config"], "accuracy": r["accuracy"], "runtime": r["runtime"]}
-            for i, r in enumerate(results)
+    algorithm = ot.KrigingAlgorithm(X, Y, covariance_model, basis)
+    try:
+        algorithm.run()
+        return algorithm.getResult()
+    except Exception:
+        return {
+            "fallback": True,
+            "mean": float(np.mean(y_train)),
+            "std": float(np.std(y_train) + 1e-8),
         }
-        reduced_dict = _reduce_population(values_dict)
-        results = list(reduced_dict.values())
-
-    return pd.DataFrame(results)
 
 
-# Run the SMS-EMOA with Kriging for multiple independent runs
-def run_multiple_sms_emoa_with_kriging(df, cs, pop_size, n_gen, target_name, mode, n_runs=5):
-    all_runs = []
+def _predict_mean_and_std(model, x_vec: np.ndarray) -> tuple[float, float]:
+    if isinstance(model, dict) and model.get("fallback"):
+        return float(model["mean"]), float(model["std"])
+
+    point = ot.Point(x_vec.tolist())
+    mean = float(model.getMetaModel()(point)[0])
+    var = float(model.getConditionalCovariance(point)[0, 0])
+    std = math.sqrt(max(var, 0.0))
+    return mean, std
+
+
+def _surrogate_objectives(
+    x_vec: np.ndarray,
+    acc_model,
+    runtime_model,
+    criterion: Criterion,
+    omega: float,
+) -> tuple[float, float]:
+    acc_mean, acc_std = _predict_mean_and_std(acc_model, x_vec)
+    run_mean, run_std = _predict_mean_and_std(runtime_model, x_vec)
+
+    if criterion == "mean":
+        score_acc = acc_mean
+        score_runtime = run_mean
+    else:
+        # LBI-style optimistic edge of interval boxes.
+        # For maximizing accuracy, optimistic surrogate is upper edge.
+        # For minimizing runtime, optimistic surrogate is lower edge.
+        score_acc = acc_mean + omega * acc_std
+        score_runtime = run_mean - omega * run_std
+
+    # Convert to minimization objective tuple used by SMS-EMOA internals.
+    return (-float(score_acc), float(score_runtime))
+
+
+def _mli_or_lbi_improvement(
+    base_front_points: list[tuple[float, float]],
+    surrogate_point: tuple[float, float],
+) -> float:
+    if not base_front_points:
+        return 0.0
+
+    combined = base_front_points + [surrogate_point]
+    max_f1 = max(point[0] for point in combined)
+    max_f2 = max(point[1] for point in combined)
+    ref = (max_f1 + 1.0, max_f2 + 1.0)
+
+    hv_before = _hypervolume_2d(base_front_points, ref)
+    hv_after = _hypervolume_2d(combined, ref)
+    return max(0.0, hv_after - hv_before)
+
+
+def _filter_candidate_by_mli_lbi(
+    candidates: list[np.ndarray],
+    population: list[Individual],
+    acc_model,
+    runtime_model,
+    criterion: Criterion,
+    omega: float,
+) -> np.ndarray:
+    objectives = [ind.objectives for ind in population]
+    fronts = _fast_non_dominated_sort(objectives)
+
+    # Paper behavior: if all improvements are zero for current front,
+    # consider fronts of lower dominance level.
+    for front in fronts:
+        front_points = [objectives[idx] for idx in front]
+        improvements = []
+        for cand in candidates:
+            surrogate_point = _surrogate_objectives(
+                cand,
+                acc_model,
+                runtime_model,
+                criterion,
+                omega,
+            )
+            improvements.append(_mli_or_lbi_improvement(front_points, surrogate_point))
+
+        max_improvement = max(improvements)
+        if max_improvement > 0.0:
+            best_idx = int(np.argmax(improvements))
+            return candidates[best_idx]
+
+    # Fallback: choose candidate with best surrogate objective scalarization
+    scalar_scores = []
+    for cand in candidates:
+        f1, f2 = _surrogate_objectives(cand, acc_model, runtime_model, criterion, omega)
+        scalar_scores.append(-(f1 + f2))
+    return candidates[int(np.argmax(scalar_scores))]
+
+
+def run_sms_emoa_with_kriging(
+    df: pd.DataFrame,
+    cs,
+    pop_size: int,
+    n_gen: int,
+    target_name: str,
+    criterion: Criterion = "mean",
+    lambda_: int = 20,
+    omega: float = 1.96,
+    seed: int = 0,
+) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+
+    population: list[Individual] = []
+    X_train: list[list[float]] = []
+    y_acc: list[float] = []
+    y_runtime: list[float] = []
+
+    for _ in range(pop_size):
+        cfg = cs.sample_configuration()
+        vec = _clip_vector_to_cs(_config_to_vector(cfg.get_dictionary(), cs), cs)
+        ind = _evaluate_individual(vec, cs, df, target_name)
+        population.append(ind)
+        X_train.append(vec.tolist())
+        y_acc.append(ind.accuracy)
+        y_runtime.append(ind.runtime)
+
+    acc_model = _build_kriging_model(X_train, y_acc)
+    runtime_model = _build_kriging_model(X_train, y_runtime)
+
+    for _ in range(n_gen):
+        # Step 5: draw one parent randomly from current population.
+        parent = population[int(rng.integers(0, len(population)))]
+
+        # Step 6: generate lambda candidates via mutation of parent.
+        candidates = [
+            _polynomial_mutation(parent.vector.copy(), cs, rng)
+            for _ in range(lambda_)
+        ]
+
+        # Step 7-8: approximate candidates and filter best by MLI/LBI.
+        chosen = _filter_candidate_by_mli_lbi(
+            candidates,
+            population,
+            acc_model,
+            runtime_model,
+            criterion,
+            omega,
+        )
+
+        # Step 9-10: precise evaluation and DB update.
+        real_ind = _evaluate_individual(chosen, cs, df, target_name)
+        population.append(real_ind)
+
+        # Step 11: SMS-EMOA Reduce on (mu+1) population.
+        population = _reduce_one(population)
+
+        X_train.append(chosen.tolist())
+        y_acc.append(real_ind.accuracy)
+        y_runtime.append(real_ind.runtime)
+
+        acc_model = _build_kriging_model(X_train, y_acc)
+        runtime_model = _build_kriging_model(X_train, y_runtime)
+
+    return pd.DataFrame(
+        [
+            {
+                "config": ind.config,
+                "accuracy": round(ind.accuracy, 6),
+                "runtime": round(ind.runtime, 6),
+            }
+            for ind in population
+        ]
+    )
+
+
+def run_multiple_sms_emoa_with_kriging(
+    df,
+    cs,
+    pop_size,
+    n_gen,
+    target_name,
+    mode: str,
+    n_runs=5,
+    lambda_=20,
+    omega=1.96,
+    file_tag: str | None = None,
+):
     os.makedirs("results", exist_ok=True)
+    all_runs = []
+
+    mode_norm = mode.strip().lower()
+    if mode_norm in {"kriging_mean", "mean"}:
+        criterion: Criterion = "mean"
+        file_prefix = "sms_emoa_kriging_mean"
+        label = "SMS-EMOA + Kriging (MEAN)"
+    elif mode_norm in {"kriging_lb", "lb", "lower_bound"}:
+        criterion = "lb"
+        file_prefix = "sms_emoa_kriging_lb"
+        label = "SMS-EMOA + Kriging (LB)"
+    else:
+        raise ValueError("mode must be one of: kriging_mean/mean, kriging_lb/lb")
 
     for run_id in range(n_runs):
-        print(f"\n=== Run {run_id+1}/{n_runs} ({mode}) ===")
-
-        # Run a single experiment with the specified infill criterion
-        result = run_sms_emoa_with_kriging(df, cs, pop_size, n_gen, target_name, criterion=mode)
-
-        # Save results to CSV
-        file_path = f"results/{mode}_run{run_id+1}.csv"
+        print(f"\n=== Run {run_id + 1}/{n_runs} ({label}) ===")
+        result = run_sms_emoa_with_kriging(
+            df=df,
+            cs=cs,
+            pop_size=pop_size,
+            n_gen=n_gen,
+            target_name=target_name,
+            criterion=criterion,
+            lambda_=lambda_,
+            omega=omega,
+            seed=run_id,
+        )
+        suffix = "" if not file_tag else f"_{file_tag}"
+        file_path = f"results/{file_prefix}{suffix}_run{run_id + 1}.csv"
         result.to_csv(file_path, index=False)
-        print(f"✅ Saved: {file_path}")
-
+        print(f"[SAVED] {file_path}")
         all_runs.append(result)
 
     return all_runs

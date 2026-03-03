@@ -1,0 +1,31 @@
+config,accuracy,runtime
+"{'learner': 'xgboost', 'learning_rate': 0.1672743544672934, 'max_depth': 8, 'reg_alpha': 0.6475653492740064, 'reg_lambda': 0.14905253391411943, 'subsample': 0.7022027834058864}",0.878,0.427
+"{'learner': 'ranger', 'max_features': 0.1319335496541177, 'min_samples_split': 14, 'n_estimators': 75, 'rf_max_depth': 2}",0.662,0.25
+"{'learner': 'xgboost', 'learning_rate': 0.1948357624060054, 'max_depth': 4, 'subsample': 0.619656848734557, 'reg_alpha': 0.24019465482403513, 'reg_lambda': 0.8977249385298786}",0.858,0.206
+"{'learner': 'glmnet', 'C_glm': 13.171127785921223, 'max_iteration': 153, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.013
+"{'learner': 'glmnet', 'C_glm': 13.171127785921223, 'max_iteration': 177, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.013
+"{'learner': 'xgboost', 'learning_rate': 0.1672743544672934, 'max_depth': 8, 'reg_alpha': 0.6475653492740064, 'reg_lambda': 0.14905253391411943, 'subsample': 0.7022027834058864}",0.878,0.44
+"{'learner': 'ranger', 'max_features': 0.1319335496541177, 'min_samples_split': 13, 'n_estimators': 75, 'rf_max_depth': 4}",0.698,0.271
+"{'learner': 'xgboost', 'learning_rate': 0.1672743544672934, 'max_depth': 7, 'reg_alpha': 0.6475653492740064, 'reg_lambda': 0.14905253391411943, 'subsample': 0.7022027834058864}",0.883,0.451
+"{'learner': 'ranger', 'max_features': 0.1319335496541177, 'min_samples_split': 13, 'n_estimators': 75, 'rf_max_depth': 4}",0.728,0.273
+"{'learner': 'ranger', 'max_features': 0.1, 'min_samples_split': 2, 'n_estimators': 10, 'rf_max_depth': 2}",0.632,0.037
+"{'learner': 'ranger', 'max_features': 0.1, 'min_samples_split': 2, 'n_estimators': 10, 'rf_max_depth': 3}",0.685,0.045
+"{'learner': 'glmnet', 'C_glm': 13.171127785921223, 'max_iteration': 177, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.013
+"{'learner': 'xgboost', 'learning_rate': 0.1672743544672934, 'max_depth': 7, 'reg_alpha': 0.6475653492740064, 'reg_lambda': 0.13069603042339306, 'subsample': 0.7022027834058864}",0.893,0.477
+"{'learner': 'xgboost', 'learning_rate': 0.19111036405179738, 'max_depth': 8, 'reg_alpha': 0.6630391092219045, 'reg_lambda': 1.0, 'subsample': 0.9676974730855111}",0.905,0.492
+"{'learner': 'glmnet', 'C_glm': 16.42882260887246, 'max_iteration': 1, 'penalty': 'l2', 'solver': 'liblinear'}",0.587,0.007
+"{'learner': 'glmnet', 'C_glm': 13.171127785921223, 'max_iteration': 321, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.013
+"{'learner': 'ranger', 'max_features': 0.1319335496541177, 'min_samples_split': 14, 'n_estimators': 75, 'rf_max_depth': 3}",0.69,0.257
+"{'learner': 'ranger', 'max_features': 0.1, 'min_samples_split': 2, 'n_estimators': 10, 'rf_max_depth': 2}",0.647,0.033
+"{'learner': 'glmnet', 'C_glm': 16.42882260887246, 'max_iteration': 52, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.014
+"{'learner': 'glmnet', 'C_glm': 16.42882260887246, 'max_iteration': 52, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.012
+"{'learner': 'xgboost', 'learning_rate': 0.19111036405179738, 'max_depth': 8, 'reg_alpha': 0.6630391092219045, 'reg_lambda': 1.0, 'subsample': 0.9676974730855111}",0.905,0.492
+"{'learner': 'glmnet', 'C_glm': 13.171127785921223, 'max_iteration': 153, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.013
+"{'learner': 'xgboost', 'learning_rate': 0.19111036405179738, 'max_depth': 8, 'reg_alpha': 0.7002927703971508, 'reg_lambda': 1.0, 'subsample': 0.9676974730855111}",0.895,0.455
+"{'learner': 'xgboost', 'learning_rate': 0.19111036405179738, 'max_depth': 8, 'reg_alpha': 0.6630391092219045, 'reg_lambda': 1.0, 'subsample': 0.9676974730855111}",0.905,0.526
+"{'learner': 'glmnet', 'C_glm': 13.171127785921223, 'max_iteration': 1, 'penalty': 'l2', 'solver': 'liblinear'}",0.587,0.005
+"{'learner': 'xgboost', 'learning_rate': 0.19111036405179738, 'max_depth': 8, 'reg_alpha': 0.6630391092219045, 'reg_lambda': 1.0, 'subsample': 0.9720094415727962}",0.903,0.495
+"{'learner': 'xgboost', 'learning_rate': 0.19111036405179738, 'max_depth': 8, 'reg_alpha': 0.7002927703971508, 'reg_lambda': 1.0, 'subsample': 0.9676974730855111}",0.895,0.479
+"{'learner': 'ranger', 'max_features': 0.1319335496541177, 'min_samples_split': 11, 'n_estimators': 75, 'rf_max_depth': 6}",0.758,0.33
+"{'learner': 'ranger', 'max_features': 0.1511587352218418, 'min_samples_split': 14, 'n_estimators': 10, 'rf_max_depth': 3}",0.685,0.043
+"{'learner': 'xgboost', 'learning_rate': 0.1672743544672934, 'max_depth': 7, 'reg_alpha': 0.6475653492740064, 'reg_lambda': 0.13069603042339306, 'subsample': 0.7022027834058864}",0.893,0.465

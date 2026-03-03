@@ -1,0 +1,7 @@
+config,accuracy,runtime
+"{'learner': 'ranger', 'max_features': 0.5077051136888192, 'min_samples_split': 9, 'n_estimators': 492, 'rf_max_depth': 20}",0.717,1.376
+"{'learner': 'glmnet', 'C_glm': 0.40449307973735527, 'max_iteration': 748, 'penalty': 'l2', 'solver': 'saga'}",0.567,0.01
+"{'learner': 'glmnet', 'C_glm': 44.27637554449565, 'max_iteration': 1301, 'penalty': 'l2', 'solver': 'sag'}",0.617,0.013
+"{'learner': 'xgboost', 'learning_rate': 0.061884132054127905, 'max_depth': 6, 'reg_alpha': 0.35953617698464135, 'reg_lambda': 0.812846169463532, 'subsample': 0.8843865234520725}",0.683,0.116
+"{'learner': 'xgboost', 'learning_rate': 0.2607753108342929, 'max_depth': 10, 'reg_alpha': 0.08164443882641892, 'reg_lambda': 0.7550274333254392, 'subsample': 0.5842608692367444}",0.717,0.09
+"{'learner': 'xgboost', 'learning_rate': 0.2607753108342929, 'max_depth': 10, 'reg_alpha': 0.08164443882641892, 'reg_lambda': 0.7550274333254392, 'subsample': 0.5842608692367444}",0.717,0.09

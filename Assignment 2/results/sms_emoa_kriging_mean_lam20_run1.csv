@@ -1,0 +1,7 @@
+config,accuracy,runtime
+"{'learner': 'xgboost', 'learning_rate': 0.15033751757257846, 'max_depth': 8, 'reg_alpha': 0.9259541982328181, 'reg_lambda': 0.6623253927430439, 'subsample': 0.5725457031312735}",0.7,0.137
+"{'learner': 'svc', 'svc_C': 0.007830612165140523, 'svc_gamma': 0.0032665292176817266, 'svc_kernel': 'rbf'}",0.5,0.009
+"{'learner': 'svc', 'svc_C': 0.00858906263752612, 'svc_gamma': 0.0025267959708635706, 'svc_kernel': 'poly'}",0.5,0.007
+"{'learner': 'glmnet', 'C_glm': 0.5042640042498143, 'max_iteration': 265, 'penalty': 'l2', 'solver': 'sag'}",0.567,0.009
+"{'learner': 'svc', 'svc_C': 81.22776612033451, 'svc_gamma': 0.005205936314707852, 'svc_kernel': 'poly'}",0.483,0.005
+"{'learner': 'svc', 'svc_C': 84.62335094657873, 'svc_gamma': 0.005205936314707852, 'svc_kernel': 'poly'}",0.483,0.005

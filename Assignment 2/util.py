@@ -142,24 +142,43 @@ def _evaluate_config(config, df, target_name):
 
 # Evaluate a vector by transforming it into a valid configuration and calling _evaluate_config
 def _evaluate_vector(x, cs, df, target_name):
-    config_full = Configuration(cs, vector=x, allow_inactive_with_values=True)
-    config_dict = config_full.get_dictionary()
+    hp_list = cs.get_hyperparameters()
+    config_dict = {}
 
-    learner_value = config_dict["learner"]
+    for i, hp in enumerate(hp_list):
+        raw_val = float(x[i])
+
+        if isinstance(hp, CategoricalHyperparameter):
+            idx = int(np.clip(int(round(raw_val)), 0, len(hp.choices) - 1))
+            config_dict[hp.name] = hp.choices[idx]
+        elif isinstance(hp, UniformIntegerHyperparameter):
+            config_dict[hp.name] = int(np.clip(int(round(raw_val)), hp.lower, hp.upper))
+        elif isinstance(hp, UniformFloatHyperparameter):
+            clipped = float(np.clip(raw_val, hp.lower, hp.upper))
+            if hp.log and clipped <= 0:
+                clipped = float(hp.lower)
+            config_dict[hp.name] = clipped
+
+    learner_value = config_dict.get("learner", "xgboost")
     active_params = {"learner": learner_value}
 
-    # Filter only active parameters based on ConfigSpace conditions
     for cond in cs.get_conditions():
         if isinstance(cond, AndConjunction):
-            for subcond in cond.components:
-                if subcond.child.name == "l1_ratio" and cond.evaluate(config_dict):
-                    active_params["l1_ratio"] = config_dict["l1_ratio"]
-        else:
-            child = cond.child.name
             if cond.evaluate(config_dict):
-                active_params[child] = config_dict[child]
+                for subcond in cond.components:
+                    child_name = subcond.child.name
+                    if child_name in config_dict:
+                        active_params[child_name] = config_dict[child_name]
+        else:
+            child_name = cond.child.name
+            if cond.evaluate(config_dict) and child_name in config_dict:
+                active_params[child_name] = config_dict[child_name]
 
-    config = Configuration(cs, values=active_params)
+    try:
+        config = Configuration(cs, values=active_params)
+    except ValueError:
+        config = cs.sample_configuration()
+
     result = _evaluate_config(config, df, target_name)
 
     acc = result.get("accuracy", 0.0)

@@ -1,0 +1,31 @@
+config,accuracy,runtime
+"{'learner': 'xgboost', 'learning_rate': 0.09483804344308389, 'max_depth': 5, 'reg_alpha': 0.6963105551598029, 'reg_lambda': 0.43329170364237934, 'subsample': 0.6840231843383195}",0.877,0.329
+"{'learner': 'xgboost', 'learning_rate': 0.09110089194688592, 'max_depth': 7, 'reg_alpha': 0.15566848053757665, 'reg_lambda': 0.2550582261194917, 'subsample': 0.8105413039266945}",0.88,0.399
+"{'learner': 'glmnet', 'C_glm': 0.01, 'max_iteration': 1593, 'penalty': 'l2', 'solver': 'liblinear'}",0.597,0.01
+"{'learner': 'ranger', 'max_features': 0.2165580947714461, 'min_samples_split': 4, 'n_estimators': 20, 'rf_max_depth': 10}",0.83,0.168
+"{'learner': 'glmnet', 'C_glm': 0.01, 'max_iteration': 1926, 'penalty': 'l2', 'solver': 'liblinear'}",0.597,0.008
+"{'learner': 'glmnet', 'C_glm': 0.01, 'max_iteration': 1926, 'penalty': 'l2', 'solver': 'liblinear'}",0.597,0.01
+"{'learner': 'xgboost', 'learning_rate': 0.09110089194688592, 'max_depth': 7, 'reg_alpha': 0.15566848053757665, 'reg_lambda': 0.2550582261194917, 'subsample': 0.8105413039266945}",0.88,0.398
+"{'learner': 'xgboost', 'learning_rate': 0.09110089194688592, 'max_depth': 6, 'reg_alpha': 0.15566848053757665, 'reg_lambda': 0.2550582261194917, 'subsample': 0.8105413039266945}",0.87,0.326
+"{'learner': 'xgboost', 'learning_rate': 0.09110089194688592, 'max_depth': 7, 'reg_alpha': 0.15566848053757665, 'reg_lambda': 0.2550582261194917, 'subsample': 0.8187653132156465}",0.89,0.409
+"{'learner': 'glmnet', 'C_glm': 0.2031325239818155, 'max_iteration': 1593, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.012
+"{'learner': 'glmnet', 'C_glm': 0.2031325239818155, 'max_iteration': 1469, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.013
+"{'learner': 'ranger', 'max_features': 0.2165580947714461, 'min_samples_split': 4, 'n_estimators': 20, 'rf_max_depth': 12}",0.852,0.185
+"{'learner': 'xgboost', 'learning_rate': 0.09110089194688592, 'max_depth': 7, 'reg_alpha': 0.15566848053757665, 'reg_lambda': 0.2550582261194917, 'subsample': 0.8187653132156465}",0.89,0.428
+"{'learner': 'ranger', 'max_features': 0.2165580947714461, 'min_samples_split': 4, 'n_estimators': 10, 'rf_max_depth': 10}",0.818,0.095
+"{'learner': 'glmnet', 'C_glm': 0.2031325239818155, 'max_iteration': 1469, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.013
+"{'learner': 'glmnet', 'C_glm': 0.01, 'max_iteration': 1926, 'penalty': 'l2', 'solver': 'liblinear'}",0.597,0.01
+"{'learner': 'glmnet', 'C_glm': 0.01, 'max_iteration': 1593, 'penalty': 'l2', 'solver': 'liblinear'}",0.597,0.011
+"{'learner': 'xgboost', 'learning_rate': 0.0854031808786631, 'max_depth': 5, 'reg_alpha': 0.6963105551598029, 'reg_lambda': 0.2953207954770377, 'subsample': 0.6840231843383195}",0.862,0.257
+"{'learner': 'glmnet', 'C_glm': 0.2031325239818155, 'max_iteration': 1469, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.012
+"{'learner': 'xgboost', 'learning_rate': 0.1044080702169746, 'max_depth': 4, 'reg_alpha': 0.7243997387028956, 'reg_lambda': 0.028670663172999267, 'subsample': 0.7848376250050506}",0.848,0.192
+"{'learner': 'xgboost', 'learning_rate': 0.09110089194688592, 'max_depth': 6, 'reg_alpha': 0.15566848053757665, 'reg_lambda': 0.2550582261194917, 'subsample': 0.8105413039266945}",0.87,0.324
+"{'learner': 'ranger', 'max_features': 0.2165580947714461, 'min_samples_split': 4, 'n_estimators': 10, 'rf_max_depth': 10}",0.807,0.099
+"{'learner': 'glmnet', 'C_glm': 0.01, 'max_iteration': 1926, 'penalty': 'l2', 'solver': 'liblinear'}",0.597,0.01
+"{'learner': 'glmnet', 'C_glm': 0.2031325239818155, 'max_iteration': 1593, 'penalty': 'l2', 'solver': 'liblinear'}",0.607,0.012
+"{'learner': 'ranger', 'max_features': 0.2165580947714461, 'min_samples_split': 4, 'n_estimators': 10, 'rf_max_depth': 12}",0.833,0.099
+"{'learner': 'xgboost', 'learning_rate': 0.09110089194688592, 'max_depth': 7, 'reg_alpha': 0.15566848053757665, 'reg_lambda': 0.2550582261194917, 'subsample': 0.8187653132156465}",0.89,0.45
+"{'learner': 'ranger', 'max_features': 0.2165580947714461, 'min_samples_split': 2, 'n_estimators': 10, 'rf_max_depth': 11}",0.828,0.099
+"{'learner': 'xgboost', 'learning_rate': 0.09110089194688592, 'max_depth': 6, 'reg_alpha': 0.15566848053757665, 'reg_lambda': 0.2550582261194917, 'subsample': 0.8105413039266945}",0.87,0.321
+"{'learner': 'glmnet', 'C_glm': 0.6693740778309113, 'max_iteration': 1469, 'penalty': 'l2', 'solver': 'liblinear'}",0.608,0.016
+"{'learner': 'xgboost', 'learning_rate': 0.09110089194688592, 'max_depth': 6, 'reg_alpha': 0.18079310259495696, 'reg_lambda': 0.2550582261194917, 'subsample': 0.8105413039266945}",0.873,0.329

@@ -1,0 +1,7 @@
+config,accuracy,runtime
+"{'learner': 'svc', 'svc_C': 0.14609547402923623, 'svc_gamma': 0.017328927145457636, 'svc_kernel': 'rbf'}",0.5,0.006
+"{'learner': 'xgboost', 'learning_rate': 0.13828197867234054, 'max_depth': 4, 'reg_alpha': 0.22532768941928594, 'reg_lambda': 0.13393570211575656, 'subsample': 0.6077037354850073}",0.6,0.126
+"{'learner': 'ranger', 'max_features': 0.21929767304839587, 'min_samples_split': 10, 'n_estimators': 383, 'rf_max_depth': 6}",0.667,0.859
+"{'learner': 'xgboost', 'learning_rate': 0.03144372547504575, 'max_depth': 3, 'reg_alpha': 0.8914876675747115, 'reg_lambda': 0.582694267621315, 'subsample': 0.6511789724910932}",0.7,0.066
+"{'learner': 'svc', 'svc_C': 2.772243830907427, 'svc_gamma': 0.03779053004011577, 'svc_kernel': 'poly'}",0.533,0.007
+"{'learner': 'svc', 'svc_C': 8.771856332649666, 'svc_gamma': 0.03779053004011577, 'svc_kernel': 'poly'}",0.55,0.007
